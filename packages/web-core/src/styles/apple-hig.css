@@ -523,6 +523,45 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 /* 实盘摘要、策略和归因表。 */
 .live-board { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); }
 .live-summary .kpi-card { padding-block: 13px; }
+@container (min-width: 761px) {
+  .live-summary { grid-auto-flow: row; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+/* 策略名称共用一行，长名称可以换行，策略数量增加时保持摘要高度稳定。 */
+.live-summary .live-identities {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  padding-block: var(--space-2);
+}
+.live-name, .live-show-enabled, .live-enabled-filter {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--target);
+  color: var(--accent-text);
+  font-size: var(--text-footnote);
+  font-weight: 550;
+  border-radius: var(--radius-xs);
+}
+.live-identity { flex: 1; display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
+.live-identity + .live-identity { border-left: 1px solid var(--separator); padding-left: var(--space-4); }
+.live-name { text-align: left; overflow-wrap: anywhere; font-size: var(--text-subhead); }
+.live-name:hover, .live-show-enabled:hover { text-decoration: underline; }
+.live-context { margin-left: auto; font-size: var(--text-caption-1); color: var(--label-2); }
+.live-show-enabled { flex: none; white-space: nowrap; }
+.live-enabled-filter { color: var(--label-1); cursor: pointer; }
+@container (max-width: 760px) {
+  .live-identity + .live-identity, .live-context { display: none; }
+  .live-summary .live-identities { gap: var(--space-2); }
+}
+@container (max-width: 480px) {
+  .live-summary .live-identities { display: grid; grid-template-columns: 1fr auto; row-gap: 0; }
+  .live-identity:first-child { display: contents; }
+  .live-identity .tag { justify-self: start; }
+  .live-show-enabled { grid-area: 1 / 2; }
+  .live-name { grid-row: 2; grid-column: 1 / -1; justify-self: start; }
+}
 .live-board .segmented { align-self: center; }
 .list-toolbar, .quick-links, .record-filters {
   display: flex;
@@ -561,6 +600,10 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 .strategy-detail .tone-pos strong { color: var(--accent-green); }
 .position-list td:last-child { text-align: right; }
 .position-list .row-actions { flex-wrap: nowrap; }
+.position-history .tag { margin-inline-start: var(--space-2); }
+.position-history td:nth-child(4) { max-width: 26ch; overflow-wrap: anywhere; }
+.position-history td:nth-child(5) { white-space: nowrap; }
+.position-history .muted { margin-top: var(--space-1); }
 
 /* 手机端将表头移到各项数值上方，使持仓、盈亏和操作同时可见。 */
 @container (max-width: 720px) {
@@ -600,6 +643,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
   .strategy-list td:nth-child(5) { text-align: left; }
   .position-list td:first-child { grid-column: 1/-1; }
   .position-list td:nth-child(4):not(:last-child) { grid-column: 1/-1; }
+  .position-history td:nth-child(4) { max-width: none; }
   .position-list td:nth-child(2):nth-last-child(3) { grid-column: 1/-1; }
   .position-list td:nth-last-child(2) { text-align: left; }
   .position-list td:last-child .row-actions, .strategy-list td:last-child .row-actions { flex-wrap: wrap; }
@@ -610,7 +654,8 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
   .live-board .segmented, .live-board .panel-header > .row-actions { width: 100%; }
   .live-board .seg-btn { flex: 1 0 auto; padding-inline: 4px; }
   .live-board .seg-btn span { display: none; }
-  .live-board .list-toolbar:has(.row-actions) > span { display: none; }
+  .live-board .list-toolbar:not(.history-filters):has(.row-actions) > span { display: none; }
+  .history-filters:has(.row-actions) input[type="search"] { flex-basis: 50%; }
   .live-board .list-toolbar .row-actions { gap: 5px; }
   .live-board .panel-header .btn { flex: 1; }
   .record-filters { min-width: 100%; }
@@ -618,4 +663,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
   .attribution-table :is(th, td) { padding-inline: 8px; }
   .attribution-table td:nth-child(2) { min-width: 78px; }
   .strategy-list .btn { padding-inline: 8px; }
+}
+@container (max-width: 350px) {
+  .live-board .seg-btn { padding-inline: 1px; font-size: var(--text-caption-1); }
 }

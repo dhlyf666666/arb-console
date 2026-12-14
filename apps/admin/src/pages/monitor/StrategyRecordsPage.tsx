@@ -4,21 +4,26 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
-import { recordRowKey, RecordStatus, PnlAmount, useI18n } from '@arb/web-core';
+import { recordRowKey, RecordStatus, PnlAmount, useI18n, usePageTab } from '@arb/web-core';
 import type { StrategyRecordsPayload } from '../../types/domain';
-import { groupStrategyRecords, matchesRecord, paginateStrategyRows, type StrategyRecordTabKey } from '@arb/web-core';
+import { groupStrategyRecords, matchesRecord, paginateStrategyRows } from '@arb/web-core';
 
 export default function StrategyRecordsPage({
-  initialTab,
   apiConfig,
 }: {
-  initialTab?: string;
   apiConfig: ApiClientConfig;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
-  const [tab, setTab] = useState<StrategyRecordTabKey>(
-    (initialTab as StrategyRecordTabKey) || 'positions'
-  );
+  const tabs = [
+    ['positions', t('当前持仓', 'Positions')],
+    ['executions', t('成交与回滚', 'Executions')],
+    ['history', t('仓位历史', 'History')],
+    ['orders', t('委托订单', 'Orders')],
+    ['trades', t('交易所成交', 'Trades')],
+    ['candidates', t('候选差价', 'Candidates')],
+    ['balances', t('现货余额', 'Balances')],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   const [snapshot, setSnapshot] = useState<StrategyRecordsPayload | null>(null);
   const [loading, setLoading] = useState(false);
   const [strategyFilter, setStrategyFilter] = useState('');
@@ -26,12 +31,7 @@ export default function StrategyRecordsPage({
   const [queryFilter, setQueryFilter] = useState('');
   const [page, setPage] = useState(1);
 
-  useEffect(() => {
-    if (initialTab) {
-      setTab(initialTab as StrategyRecordTabKey);
-      setPage(1);
-    }
-  }, [initialTab]);
+  useEffect(() => setPage(1), [tab]);
 
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -89,27 +89,14 @@ export default function StrategyRecordsPage({
     <section id="view-adm-strategy-records" className="panel">
       <div className="panel-header">
         <div className="segmented" role="tablist">
-          {(
-            [
-              ['positions', t('当前持仓', 'Positions')],
-              ['executions', t('成交与回滚', 'Executions')],
-              ['history', t('仓位历史', 'History')],
-              ['orders', t('委托订单', 'Orders')],
-              ['trades', t('交易所成交', 'Trades')],
-              ['candidates', t('候选差价', 'Candidates')],
-              ['balances', t('现货余额', 'Balances')],
-            ] as const
-          ).map(([k, labelTxt]) => (
+          {tabs.map(([k, labelTxt]) => (
             <button
               key={k}
               type="button"
               role="tab"
               aria-selected={tab === k}
               className={`seg-btn ${tab === k ? 'is-active' : ''}`}
-              onClick={() => {
-                setTab(k);
-                setPage(1);
-              }}
+              onClick={() => setTab(k)}
             >
               {labelTxt}
             </button>

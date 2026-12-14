@@ -11,6 +11,7 @@ export * from './utils/totpQrSvg';
 export * from './utils/reconciliationMath';
 export * from './utils/recordsEngine';
 export * from './components/ConsoleFrame';
+export * from './components/ConsoleNavigation';
 export * from './components/ConsoleToolbar';
 export * from './components/LiveBoard';
 export * from './components/RecordStatus';

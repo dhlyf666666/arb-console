@@ -271,6 +271,7 @@ export interface HedgedPosition {
   opened_at_ms?: number;
   last_funding_settled_ms?: number;
   closed_at_ms?: number | null;
+  close_reason?: string | null;
   status: 'open' | 'closed' | string;
   opening_strategy_ids?: string[];
   closing_strategy_ids?: string[];
@@ -364,6 +365,10 @@ export interface InstanceLiveMonitorView {
   archetype?: StrategyArchetype;
   stage?: InstanceLifecycleStage;
   enabled: boolean;
+  /** 执行状态独立于配置开关，包含挂起、暂停新单和运行受限的原因。 */
+  status_code?: string;
+  status_reason_zh?: string | null;
+  status_reason_en?: string | null;
   pause_new_orders?: boolean;
   allocated_capital_usd?: string | number;
   order_notional_usd?: string | number;

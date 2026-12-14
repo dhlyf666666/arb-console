@@ -3,38 +3,27 @@
  * 对齐 `ShardWorkerSnapshot` 与 `StrategySandboxSnapshot` 权威字段。
  */
 
-import React, { useEffect, useState } from 'react';
-import { useI18n } from '@arb/web-core';
+import React from 'react';
+import { useI18n, usePageTab } from '@arb/web-core';
 import type { DeskStatePayload } from '../../types/deskDomain';
 
 export default function ClusterReadOnlyPage({
-  initialTab,
   state,
 }: {
-  initialTab?: string;
   state: DeskStatePayload | null;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'shards' | 'sandboxes' | 'planes'>(
-    (initialTab as 'shards' | 'sandboxes' | 'planes') || 'shards'
-  );
 
-  useEffect(() => {
-    if (initialTab === 'shards' || initialTab === 'sandboxes' || initialTab === 'planes') {
-      setTab(initialTab);
-    }
-  }, [initialTab]);
-
+  const tabs = [
+    ['shards', t('分片队列', 'Shard Queues')],
+    ['sandboxes', t('策略沙箱', 'Sandboxes')],
+    ['planes', t('运行平面', 'Runtime Planes')],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   return (
     <section id="view-desk-cluster" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="segmented" role="tablist">
-        {(
-          [
-            ['shards', t('分片队列', 'Shard Queues')],
-            ['sandboxes', t('策略沙箱', 'Sandboxes')],
-            ['planes', t('运行平面', 'Runtime Planes')],
-          ] as const
-        ).map(([k, labelTxt]) => (
+        {tabs.map(([k, labelTxt]) => (
           <button
             key={k}
             id={`desk-cluster-tab-${k}`}

@@ -2,21 +2,19 @@
  * 六所实仓现金账本与双腿对账单页（`adm-exchange-ledger`）：主网 30 天现金损益、BigInt 零精度损失净敞口核对。
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
-import { computeRealizedCashLedger, fmtDateTime, fmtNum, useI18n } from '@arb/web-core';
+import { computeRealizedCashLedger, fmtDateTime, fmtNum, useI18n, usePageTab } from '@arb/web-core';
 import type { DashboardStatePayload, DeskPublicPosition } from '../../types/domain';
 import { LedgerPositions } from './LedgerPositions';
 
 export default function ExchangeLedgerPage({
-  initialTab,
   state,
   apiConfig,
   onRefreshGlobal,
   onOpenStrategyDetail,
   onToast,
 }: {
-  initialTab?: string;
   state: DashboardStatePayload | null;
   apiConfig: ApiClientConfig;
   onRefreshGlobal: () => Promise<void>;
@@ -24,17 +22,8 @@ export default function ExchangeLedgerPage({
   onToast: (msg: string, isError?: boolean) => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
-  const [section, setSection] = useState<'positions' | 'orders' | 'trades'>(
-    (initialTab as 'positions' | 'orders' | 'trades') || 'positions'
-  );
   const [venueFilter, setVenueFilter] = useState('all');
   const [syncing, setSyncing] = useState(false);
-
-  useEffect(() => {
-    if (initialTab === 'positions' || initialTab === 'orders' || initialTab === 'trades') {
-      setSection(initialTab);
-    }
-  }, [initialTab]);
 
   const ledger = state?.exchange_ledger;
   const cashSummary = useMemo(
@@ -67,6 +56,12 @@ export default function ExchangeLedgerPage({
     (tr) => venueFilter === 'all' || String(tr.exchange).toLowerCase() === venueFilter
   );
 
+  const tabs = [
+    ['positions', `${t('实时仓位', 'Positions')} (${positions.length})`],
+    ['orders', `${t('委托订单', 'Orders')} (${orders.length})`],
+    ['trades', `${t('成交记录', 'Trades')} (${trades.length})`],
+  ] as const;
+  const [section, setSection] = usePageTab(tabs);
   return (
     <section id="view-adm-exchange-ledger" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="kpi-grid">
@@ -94,13 +89,7 @@ export default function ExchangeLedgerPage({
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <div className="segmented">
-          {(
-            [
-              ['positions', `${t('实时仓位', 'Positions')} (${positions.length})`],
-              ['orders', `${t('委托订单', 'Orders')} (${orders.length})`],
-              ['trades', `${t('成交记录', 'Trades')} (${trades.length})`],
-            ] as const
-          ).map(([k, labelTxt]) => (
+          {tabs.map(([k, labelTxt]) => (
             <button
               key={k}
               type="button"

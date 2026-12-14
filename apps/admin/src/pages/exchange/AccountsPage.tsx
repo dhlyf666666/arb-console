@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { fmtDateTime, useI18n } from '@arb/web-core';
+import { fmtDateTime, useI18n, usePageTab } from '@arb/web-core';
 import { buildUpdateExchangesPayload, fetchAdminConfigBundle } from '../../api/configApi';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
@@ -310,9 +310,13 @@ function MarketFeed({ state, apiConfig, onToast, onRefresh }: AccountsPageProps)
 export default function AccountsPage(props: AccountsPageProps): React.ReactElement {
   const { state, apiConfig, onToast, onRefresh, onOpenCreateAccount, onOpenEditAccount } = props;
   const { t } = useI18n();
-  const [showPool, setShowPool] = useState(false);
   const actions = useAccountActions(props);
   const accounts = state?.accounts ?? [];
+  const tabs = [
+    ['access', t('交易所账户', 'Exchange Accounts'), state?.accounts?.length],
+    ['pool', t('账户池占用', 'Account Pool')],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
 
   const syncLedger = async () => {
     try {
@@ -332,22 +336,12 @@ export default function AccountsPage(props: AccountsPageProps): React.ReactEleme
       <div className="panel">
         <div className="panel-header">
           <div className="segmented" role="group" aria-label={t('账户视图', 'Account view')}>
-            <button
-              type="button"
-              className={`seg-btn ${showPool ? '' : 'is-active'}`}
-              aria-pressed={!showPool}
-              onClick={() => setShowPool(false)}
-            >
-              {t('交易所账户', 'Exchange Accounts')} {state?.accounts && `(${accounts.length})`}
-            </button>
-            <button
-              type="button"
-              className={`seg-btn ${showPool ? 'is-active' : ''}`}
-              aria-pressed={showPool}
-              onClick={() => setShowPool(true)}
-            >
-              {t('账户池占用', 'Account Pool')}
-            </button>
+            {tabs.map(([key, label, count]) => (
+              <button key={key} type="button" className={`seg-btn ${tab === key ? 'is-active' : ''}`}
+                aria-pressed={tab === key} onClick={() => setTab(key)}>
+                {label}{count != null && ` (${count})`}
+              </button>
+            ))}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-xs" onClick={syncLedger}>
@@ -360,7 +354,7 @@ export default function AccountsPage(props: AccountsPageProps): React.ReactEleme
         </div>
 
         <div className="table-wrap">
-          {showPool ? (
+          {tab === 'pool' ? (
             <AccountPoolTable accounts={accounts} usage={state?.account_pool_usage} />
           ) : (
             <AccountTable accounts={state?.accounts} actions={actions} onOpenEditAccount={onOpenEditAccount} />

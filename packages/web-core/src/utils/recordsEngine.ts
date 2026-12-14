@@ -27,9 +27,8 @@ export type StrategyRecordTabKey =
 
 export const RECORD_PAGE_SIZE = 20;
 
-export interface AttributedPositionRow
-  extends Partial<Omit<HedgedPosition & DeskPublicPosition & DeskPublicClosedPosition, 'closed_at_ms'>> {
-  closed_at_ms?: number | null;
+/** 当前持仓包含对冲组合与未关联的交易所实仓。 */
+export interface AttributedPositionRow extends Partial<HedgedPosition & DeskPublicPosition> {
   strategy_ids: string[];
   status: 'hedged' | 'venue' | string;
   details?: [ReconciledLeg, ReconciledLeg];
@@ -66,7 +65,7 @@ export interface AttributedBalanceRow {
 export interface GroupedStrategyRecords {
   positions: AttributedPositionRow[];
   executions: AttributedExecutionRow[];
-  history: AttributedPositionRow[];
+  history: ClosedPositionRow[];
   orders: AttributedOrderRow[];
   trades: AttributedTradeRow[];
   candidates: AttributedCandidateRow[];
@@ -100,6 +99,29 @@ function buildWalletsFromBalances(
   }
   return [...map.values()];
 }
+
+/** 组合和交易所单腿分开保留，按平仓时间倒序排列，缺少时间的记录放在末尾。 */
+export function collectPositionHistory(
+  hedges: readonly HedgedPosition[] | undefined,
+  archived: readonly DeskPublicClosedPosition[] | undefined
+) {
+  const venueRows = (archived ?? []).map(row => ({
+    ...row,
+    strategy_ids: [] as string[],
+    status: 'venue' as const,
+  }));
+  const hedgeRows = (hedges ?? [])
+    .filter(row => row.status === 'closed')
+    .map(row => ({
+      ...row,
+      strategy_ids: row.opening_strategy_ids ?? [],
+      status: 'hedged' as const,
+    }));
+  return [...venueRows, ...hedgeRows].sort((a, b) => (b.closed_at_ms ?? 0) - (a.closed_at_ms ?? 0));
+}
+
+/** 来源决定可用的数量和盈亏字段。 */
+export type ClosedPositionRow = ReturnType<typeof collectPositionHistory>[number];
 
 /**
  * 将策略明细快照分组归并为 7 个标准明细表。
@@ -161,21 +183,6 @@ export function groupStrategyRecords(
     })),
   ].sort((a, b) => Number(b.notional_usd ?? 0) - Number(a.notional_usd ?? 0));
 
-  const history: AttributedPositionRow[] = [
-    ...(snapshot.history ?? []).map((row) => ({
-      ...row,
-      strategy_ids: [] as string[],
-      status: 'venue' as const,
-    })),
-    ...(snapshot.hedges ?? [])
-      .filter((h) => h.status === 'closed')
-      .map((row) => ({
-        ...row,
-        strategy_ids: row.opening_strategy_ids ?? [],
-        status: 'hedged' as const,
-      })),
-  ].sort((a, b) => Number(b.closed_at_ms ?? 0) - Number(a.closed_at_ms ?? 0));
-
   const orders: AttributedOrderRow[] = (snapshot.orders ?? [])
     .map((o) => ({
       ...o,
@@ -196,7 +203,7 @@ export function groupStrategyRecords(
   return {
     positions,
     executions,
-    history,
+    history: collectPositionHistory(snapshot.hedges, snapshot.history),
     orders,
     trades,
     candidates,

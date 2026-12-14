@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
-import { useI18n } from '@arb/web-core';
+import { PageTabContext, useConsoleNavigation, useI18n } from '@arb/web-core';
 import { deskApiFetch, type DeskApiClientConfig } from './api/deskHttpClient';
 import { useScopedDeskWebSocket } from './api/deskWsClient';
 import { DeskAuthGate } from './components/DeskAuthGate';
@@ -88,9 +88,13 @@ export function App(): React.ReactElement {
   const [apiOrigin, setApiOrigin] = useState<string>(() => computeDefaultDeskApiOrigin());
   const [session, setSession] = useState<DeskSession | null>(() => loadPersistedDeskSession());
 
-  const [activeView, setActiveView] = useState<DeskViewId>('desk-overview');
-  const [activeSubTab, setActiveSubTab] = useState<string | undefined>(undefined);
-  const [detailInstanceId, setDetailInstanceId] = useState<string | null>(null);
+  const isAuthenticated = Boolean(session);
+  const { activeView, handleSelectView, detail, setDetail, pageTabs, detailTabs } = useConsoleNavigation<DeskViewId>({
+    signedIn: isAuthenticated,
+    pages: DESK_PAGE_INDEX,
+    home: 'desk-overview',
+    detailViews: ['desk-live-monitor'],
+  });
   const deskState = useDeskTelemetryStore((s) => s.snapshot);
   const applyFullSnapshot = useDeskTelemetryStore((s) => s.applyFullSnapshot);
   const resetTelemetry = useDeskTelemetryStore((s) => s.resetTelemetry);
@@ -108,6 +112,7 @@ export function App(): React.ReactElement {
   }, []);
 
   const clearLocalSession = useCallback(() => {
+    handleSelectView('desk-overview');
     setSession(null);
     resetTelemetry();
     try {
@@ -116,7 +121,7 @@ export function App(): React.ReactElement {
     } catch {
       // 忽略
     }
-  }, [resetTelemetry]);
+  }, [handleSelectView, resetTelemetry]);
 
   const handleUnauthorized = useCallback(() => {
     clearLocalSession();
@@ -178,7 +183,6 @@ export function App(): React.ReactElement {
     }
   }, []);
 
-  const isAuthenticated = Boolean(session);
   const activeSessionId = session?.session_id ?? null;
 
   const handleLogout = useCallback(async () => {
@@ -229,14 +233,8 @@ export function App(): React.ReactElement {
   const { wsStatus } = useScopedDeskWebSocket({
     enabled: isAuthenticated,
     apiConfig,
-    activeView: detailInstanceId ? 'desk-live-monitor' : activeView,
+    activeView: detail ? 'desk-live-monitor' : activeView,
   });
-
-  const handleSelectView = useCallback((view: DeskViewId, tab?: string) => {
-    setDetailInstanceId(null);
-    setActiveView(view);
-    setActiveSubTab(tab);
-  }, []);
 
   if (!session) {
     return (
@@ -269,19 +267,18 @@ export function App(): React.ReactElement {
         return (
           <LiveMonitorPage
             state={deskState}
-            onOpenStrategyDetail={(id) => setDetailInstanceId(id)}
+            onOpenStrategyDetail={instanceId => setDetail({ instanceId })}
           />
         );
       case 'desk-strategy-records':
-        return <StrategyRecordsPage initialTab={activeSubTab} apiConfig={apiConfig} />;
+        return <StrategyRecordsPage apiConfig={apiConfig} />;
       case 'desk-exchange-ledger':
-        return <ExchangeLedgerPage initialTab={activeSubTab} state={deskState} />;
+        return <ExchangeLedgerPage state={deskState} />;
       case 'desk-derivatives':
         return <DerivativesRiskPage state={deskState} />;
       case 'desk-oms':
         return (
           <OmsExportPage
-            initialTab={activeSubTab}
             state={deskState}
             apiConfig={apiConfig}
             onToast={pushToast}
@@ -302,11 +299,11 @@ export function App(): React.ReactElement {
       case 'desk-ws':
         return <WsConnectionsPage state={deskState} />;
       case 'desk-shields':
-        return <ShieldsPage initialTab={activeSubTab} state={deskState} />;
+        return <ShieldsPage state={deskState} />;
       case 'desk-fleet':
-        return <FleetReadOnlyPage initialTab={activeSubTab} state={deskState} />;
+        return <FleetReadOnlyPage state={deskState} />;
       case 'desk-cluster':
-        return <ClusterReadOnlyPage initialTab={activeSubTab} state={deskState} />;
+        return <ClusterReadOnlyPage state={deskState} />;
       default:
         return <OverviewPage state={deskState} />;
     }
@@ -338,16 +335,18 @@ export function App(): React.ReactElement {
           }
         >
           {/* 进入详情时保留原列表的筛选条件、页码和选中标签。 */}
-          <React.Activity mode={detailInstanceId ? 'hidden' : 'visible'}>
-            {renderPage()}
+          <React.Activity mode={detail ? 'hidden' : 'visible'}>
+            <PageTabContext value={pageTabs}>{renderPage()}</PageTabContext>
           </React.Activity>
-          {detailInstanceId && (
-            <StrategyDetailPage
-              instanceId={detailInstanceId}
-              state={deskState}
-              onBack={() => setDetailInstanceId(null)}
-              onOpenGuide={(arch) => setGuideArch(arch)}
-            />
+          {detail && (
+            <PageTabContext value={detailTabs}>
+              <StrategyDetailPage
+                instanceId={detail.instanceId}
+                state={deskState}
+                onBack={() => setDetail(null)}
+                onOpenGuide={(arch) => setGuideArch(arch)}
+              />
+            </PageTabContext>
           )}
         </Suspense>
       </DeskFrame>

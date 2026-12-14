@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react';
-import { PnlAmount, parseStrictFiniteNumber, useI18n, type PnlWaterfallSnapshot } from '@arb/web-core';
+import { useMemo } from 'react';
+import { PnlAmount, parseStrictFiniteNumber, useI18n, usePageTab, type PnlWaterfallSnapshot } from '@arb/web-core';
 
 type Dimension = 'strategy' | 'symbol' | 'exchange';
 
@@ -13,13 +13,13 @@ function rankedRows(dimension: Dimension, values?: Record<string, string | numbe
 /** 展示已选维度的归因明细。全部视图按维度分组，各分组共享同一批损益。 */
 export function AttributionTable({ snapshot }: { snapshot?: PnlWaterfallSnapshot }) {
   const { t } = useI18n();
-  const [selected, setSelected] = useState<Dimension | 'all'>('all');
   const dimensions = [
     ['all', t('全部维度', 'All')],
     ['strategy', t('按策略', 'Strategy')],
     ['symbol', t('按币对', 'Pair')],
     ['exchange', t('按交易所', 'Exchange')],
   ] as const;
+  const [selected, setSelected] = usePageTab(dimensions);
   const labels = {
     strategy: t('按套利策略', 'Strategy'),
     symbol: t('按交易币对', 'Trading pair'),

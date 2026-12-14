@@ -63,6 +63,7 @@ function collectSourceFiles(dir: string): string[] {
 
 afterEach(() => {
   cleanup();
+  window.history.replaceState(null, '');
   localStorage.clear();
   sessionStorage.clear();
   delete window.__ARB_DESK_RUNTIME_CONFIG__;
@@ -157,6 +158,68 @@ describe('观察端看板与归因列表', () => {
     expect(amounts()).toEqual(['—']);
     fireEvent.click(screen.getByRole('button', { name: '全部维度' }));
     expect(amounts()).toHaveLength(4);
+  });
+
+  it('历史仓位区分等待同步和空记录，币对搜索跨分页且快照更新后沿用筛选条件', () => {
+    const archived = Array.from({ length: 21 }, (_, index) => ({
+      uid: 'archive-' + index,
+      exchange: 'okx' as const,
+      instrument: 'perp' as const,
+      symbol: index === 20 ? 'AAVE/USDT' : 'BTC/USDT',
+      direction: 'SHORT',
+      closed_at_ms: 1700000020000 - index * 1000,
+      closed_qty: '1.2',
+      realized_pnl_usd: '0.6157',
+    }));
+    const board = (rows?: typeof archived) => (
+      <I18nProvider>
+        <LiveMonitorPage state={{ exchange_ledger: { closed_positions: rows } }} onOpenStrategyDetail={vi.fn()} />
+      </I18nProvider>
+    );
+    const { rerender } = render(board());
+    fireEvent.click(screen.getByRole('tab', { name: /历史仓位/ }));
+    expect(screen.getByText('等待仓位历史同步')).toBeTruthy();
+    rerender(board([]));
+    expect(screen.getByText('暂无历史仓位')).toBeTruthy();
+    rerender(board(archived));
+    expect(screen.queryByText('AAVE/USDT')).toBeNull();
+    fireEvent.click(screen.getByText('下一页'));
+    expect(screen.getByText('AAVE/USDT')).toBeTruthy();
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'aave-usdt' } });
+    expect(screen.getByText('+$0.6157')).toBeTruthy();
+    expect(screen.queryByText('下一页')).toBeNull();
+    rerender(board(archived.slice(0, 20)));
+    expect(screen.getByText('没有匹配的历史仓位')).toBeTruthy();
+  });
+
+  it('多套启用时优先展示运行实例，摘要可进入只读详情或筛选全部已启用策略', () => {
+    const inspect = vi.fn();
+    const live_strategies = [
+      { instance_id: 'off', name: '已停策略', enabled: false },
+      { instance_id: 'paused', name: '基差回归', enabled: true, status_code: 'paused_new_orders' },
+      { instance_id: 'guarded', name: '费率反转', enabled: true, status_code: 'running_guarded' },
+      { instance_id: 'active', name: '资金费率差', enabled: true, status_code: 'running' },
+    ];
+    const { container } = render(
+      <I18nProvider>
+        <LiveMonitorPage state={{ live_strategies }} onOpenStrategyDetail={inspect} />
+      </I18nProvider>
+    );
+    const names = container.querySelectorAll('.live-name');
+    expect(names).toHaveLength(2);
+    expect(names[0].textContent).toContain('资金费率差');
+    expect(names[1].textContent).toContain('费率反转');
+    fireEvent.click(names[1]);
+    expect(inspect).toHaveBeenCalledWith('guarded');
+    fireEvent.click(screen.getByRole('button', { name: '查看已启用 (3)' }));
+    expect(screen.getByRole('tab', { name: /策略监控/, selected: true })).toBeTruthy();
+    expect(container.querySelectorAll('[data-strategy]')).toHaveLength(3);
+    expect(screen.getByText('暂停新单')).toBeTruthy();
+    expect(screen.queryByText('已停策略')).toBeNull();
+    fireEvent.click(screen.getByRole('checkbox', { name: '只看已启用' }));
+    expect(screen.getByText('已停策略')).toBeTruthy();
+    expect(screen.getAllByText('查看只读详情')).toHaveLength(4);
+    expect(live_strategies[0].instance_id).toBe('off');
   });
 
   it('持仓为默认视图，搜索跨越分页且自动回到第一页', () => {
@@ -451,7 +514,47 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
     expect(decayContainer.textContent).not.toContain('90.0%');
   });
 
+  it('旧标签回到当前页面的第一项，退出登录时仅清理导航记录', async () => {
+    const session = { username: 'viewer', token: 'local-test', expires_at_ms: Date.now() + 60_000 };
+    sessionStorage.setItem(DESK_SESSION_STORAGE_KEY, JSON.stringify(session));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, authenticated: true, ticket: 'local-test' })));
+    window.history.replaceState({
+      arbConsole: { view: 'desk-strategy-records', tab: 'retired', instanceId: 'unexpected' },
+      other: 'preserved',
+    }, '');
+    render(<I18nProvider><App /></I18nProvider>);
+    expect(await screen.findByRole('tab', { name: '当前持仓', selected: true })).toBeTruthy();
+    expect(window.history.state.arbConsole.instanceId).toBeUndefined();
+    fireEvent.click(screen.getByText('退出登录'));
+    await waitFor(() => expect(window.history.state).toEqual({ other: 'preserved' }));
+  });
+
+  it('刷新后恢复策略详情及所选标签，返回后仍显示策略监控', async () => {
+    const session = { username: 'viewer', token: 'local-test', expires_at_ms: Date.now() + 60_000 };
+    sessionStorage.setItem(DESK_SESSION_STORAGE_KEY, JSON.stringify(session));
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url.endsWith('/auth/me')) return Response.json({ authenticated: true });
+      if (url.endsWith('/auth/ws-ticket')) return Response.json({ ticket: 'local-test' });
+      return Response.json({ live_strategies: [{ instance_id: 'display-1', name: '测试策略', enabled: true }] });
+    }));
+    const first = render(<I18nProvider><App /></I18nProvider>);
+    fireEvent.click(first.container.querySelector('[data-view="desk-live-monitor"]')!);
+    fireEvent.click(await screen.findByRole('tab', { name: /策略监控/ }));
+    fireEvent.click(await screen.findByText('查看只读详情'));
+    fireEvent.click(await screen.findByRole('tab', { name: '只读参数概要' }));
+    first.unmount();
+    useDeskTelemetryStore.getState().resetTelemetry();
+    const next = render(<I18nProvider><App /></I18nProvider>);
+    expect(await screen.findByRole('tab', { name: '只读参数概要', selected: true })).toBeTruthy();
+    expect(next.container.querySelector('#strategy-detail')?.textContent).toContain('display-1');
+    fireEvent.click(next.container.querySelector('#strategy-back')!);
+    expect(await screen.findByRole('tab', { name: /策略监控/, selected: true })).toBeTruthy();
+    expect(window.history.state.arbConsole.instanceId).toBeUndefined();
+  });
+
   it('renders LIVE badge from state.stats.execution_mode, HLP vault telemetry, live monitor cards, strategy detail, depeg shield, purges localStorage tokens & wipes session on origin switch', async () => {
+    // 老版本的菜单项已撤下时，登录后的首屏应回到收益总览。
+    window.history.replaceState({ arbConsole: { view: 'desk-retired' } }, '');
     localStorage.setItem(DESK_SESSION_STORAGE_KEY, '{"legacy":"must-be-purged"}');
     sessionStorage.setItem(
       DESK_SESSION_STORAGE_KEY,
@@ -559,6 +662,7 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
       expect(container.querySelector('#desk-auth-gate')).not.toBeNull();
       expect(localStorage.getItem(DESK_SESSION_STORAGE_KEY)).toBeNull();
       expect(sessionStorage.getItem(DESK_SESSION_STORAGE_KEY)).toBeNull();
+      expect(window.history.state.arbConsole).toBeUndefined();
     });
   });
 

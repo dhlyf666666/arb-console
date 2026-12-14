@@ -1,5 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useI18n } from '@arb/web-core';
+import { PageTabContext, useConsoleNavigation, useI18n } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from './api/httpClient';
 import { useScopedAdminWebSocket } from './api/wsClient';
 import { AuthGate } from './components/AuthGate';
@@ -7,6 +7,8 @@ import { ConfirmDialog, type ConfirmDialogState } from './components/ConfirmDial
 import { AdminFrame } from './components/AdminFrame';
 import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { TopToolbar } from './components/TopToolbar';
+// 回测表单随入口加载，长时间打开的标签页切换到回测时无需再请求旧版本的页面脚本。
+import BacktestPage from './pages/strategy/BacktestPage';
 import { useAdminTelemetryStore } from './store/telemetryStore';
 import {
   ADMIN_API_ORIGIN_STORAGE_KEY,
@@ -22,14 +24,13 @@ import {
 import type {
   AdminUserSession,
   DashboardStatePayload,
-  DeskPublicPosition,
   ExchangeAccount,
   RolePermissionsView,
   StrategyInstance,
   SymbolRoutingRule,
 } from './types/domain';
 
-// 28 个企业管控单页按路由异步懒加载（1 页面 = 1 独立业务模块）
+// 其余管理页面按路由加载。
 const OverviewPage = lazy(() => import('./pages/monitor/OverviewPage'));
 const LiveMonitorPage = lazy(() => import('./pages/monitor/LiveMonitorPage'));
 const StrategyRecordsPage = lazy(() => import('./pages/monitor/StrategyRecordsPage'));
@@ -48,7 +49,6 @@ const SubscriptionsPage = lazy(() => import('./pages/exchange/SubscriptionsPage'
 const WizardPage = lazy(() => import('./pages/strategy/WizardPage'));
 const InstancesPage = lazy(() => import('./pages/strategy/InstancesPage'));
 const LeaderboardPage = lazy(() => import('./pages/strategy/LeaderboardPage'));
-const BacktestPage = lazy(() => import('./pages/strategy/BacktestPage'));
 const QuantMlPage = lazy(() => import('./pages/strategy/QuantMlPage'));
 
 const WalletsPage = lazy(() => import('./pages/capital/WalletsPage'));
@@ -140,10 +140,13 @@ export function App(): React.ReactElement {
     permissions: RolePermissionsView | null;
   } | null>(() => loadPersistedSession());
 
-  const [activeView, setActiveView] = useState<AdminViewId>('adm-overview');
-  const [activeSubTab, setActiveSubTab] = useState<string | undefined>(undefined);
-  // 账本入口保留原仓位用于详情定位，返回时一并清除。
-  const [detail, setDetail] = useState<{ instanceId: string; position?: DeskPublicPosition } | null>(null);
+  const isAuthenticated = Boolean(authState);
+  const { activeView, handleSelectView, detail, setDetail, pageTabs, detailTabs } = useConsoleNavigation<AdminViewId>({
+    signedIn: isAuthenticated,
+    pages: ADMIN_PAGE_INDEX,
+    home: 'adm-overview',
+    detailViews: ['adm-live-monitor', 'adm-instances', 'adm-exchange-ledger'],
+  });
   const dashState = useAdminTelemetryStore((s) => s.snapshot);
   const applyFullSnapshot = useAdminTelemetryStore((s) => s.applyFullSnapshot);
   const resetTelemetry = useAdminTelemetryStore((s) => s.resetTelemetry);
@@ -192,7 +195,7 @@ export function App(): React.ReactElement {
   }, []);
 
   const clearLocalSession = useCallback(() => {
-    setDetail(null);
+    handleSelectView('adm-overview');
     setAuthState(null);
     resetTelemetry();
     try {
@@ -201,7 +204,7 @@ export function App(): React.ReactElement {
     } catch {
       // 忽略存储限制
     }
-  }, [resetTelemetry]);
+  }, [handleSelectView, resetTelemetry]);
 
   const handleUnauthorized = useCallback(() => {
     clearLocalSession();
@@ -270,7 +273,6 @@ export function App(): React.ReactElement {
     []
   );
 
-  const isAuthenticated = Boolean(authState);
   const activeSessionId = authState?.session.session_id ?? null;
 
   const handleLogout = useCallback(async () => {
@@ -362,12 +364,6 @@ export function App(): React.ReactElement {
     activeView: detail ? 'adm-live-monitor' : activeView,
   });
 
-  const handleSelectView = useCallback((viewId: AdminViewId, tab?: string) => {
-    setDetail(null);
-    setActiveView(viewId);
-    setActiveSubTab(tab);
-  }, []);
-
   /**
    * 触发全局紧急熔断（`POST /api/control/circuit-breaker` `{ action: 'trip' }`）。
    */
@@ -456,11 +452,10 @@ export function App(): React.ReactElement {
           />
         );
       case 'adm-strategy-records':
-        return <StrategyRecordsPage initialTab={activeSubTab} apiConfig={apiConfig} />;
+        return <StrategyRecordsPage apiConfig={apiConfig} />;
       case 'adm-exchange-ledger':
         return (
           <ExchangeLedgerPage
-            initialTab={activeSubTab}
             state={dashState}
             apiConfig={apiConfig}
             onRefreshGlobal={refreshState}
@@ -717,20 +712,22 @@ export function App(): React.ReactElement {
         >
           {/* 进入详情时保留原列表的筛选条件、页码和选中标签。 */}
           <React.Activity mode={detail ? 'hidden' : 'visible'}>
-            {renderActivePage()}
+            <PageTabContext value={pageTabs}>{renderActivePage()}</PageTabContext>
           </React.Activity>
           {detail && (
-            <StrategyDetailPage
-              instanceId={detail.instanceId}
-              ledgerPosition={detail.position}
-              state={dashState}
-              apiConfig={apiConfig}
-              onToast={pushToast}
-              onRefresh={refreshState}
-              onRequestConfirm={requestConfirm}
-              onBack={() => setDetail(null)}
-              onOpenGuide={(arch) => setGuideModalArch(arch)}
-            />
+            <PageTabContext value={detailTabs}>
+              <StrategyDetailPage
+                instanceId={detail.instanceId}
+                ledgerPosition={detail.position}
+                state={dashState}
+                apiConfig={apiConfig}
+                onToast={pushToast}
+                onRefresh={refreshState}
+                onRequestConfirm={requestConfirm}
+                onBack={() => setDetail(null)}
+                onOpenGuide={(arch) => setGuideModalArch(arch)}
+              />
+            </PageTabContext>
           )}
         </Suspense>
       </AdminFrame>

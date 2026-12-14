@@ -147,6 +147,7 @@ export default function LiveMonitorPage({
     <LiveBoard
       prefix="adm"
       state={state}
+      onOpenStrategyDetail={onOpenStrategyDetail}
       toolbar={reconciled => (
         <div className="row-actions">
           <button type="button" className="btn btn-xs" onClick={handleSettleFunding}>

@@ -2,8 +2,8 @@
  * 观测台稳定币脱锚护盾、单所隔离状态、风控拒单与告警流水只读单页（`desk-shields`）。
  */
 
-import React, { useEffect, useState } from 'react';
-import { useI18n } from '@arb/web-core';
+import React from 'react';
+import { useI18n, usePageTab } from '@arb/web-core';
 import type { DeskStatePayload } from '../../types/deskDomain';
 import { fmtDateTime } from '@arb/web-core';
 
@@ -39,35 +39,24 @@ export function evaluateDeskShieldStatus(
 }
 
 export default function ShieldsPage({
-  initialTab,
   state,
 }: {
-  initialTab?: string;
   state: DeskStatePayload | null;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
-  const [tab, setTab] = useState<'alerts' | 'rejects' | 'status'>(
-    (initialTab as 'alerts' | 'rejects' | 'status') || 'alerts'
-  );
-
-  useEffect(() => {
-    if (initialTab === 'alerts' || initialTab === 'rejects' || initialTab === 'status') {
-      setTab(initialTab);
-    }
-  }, [initialTab]);
 
   const shield = evaluateDeskShieldStatus(state?.risk, isEn);
 
+  const tabs = [
+    ['alerts', `${t('告警历史', 'Alerts')} (${state?.alerts?.length ?? 0})`],
+    ['rejects', `${t('风控拒单', 'Risk Rejections')} (${state?.risk?.recent_rejections?.length ?? 0})`],
+    ['status', t('风控状态', 'Risk Status')],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   return (
     <section id="view-desk-shields" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="segmented" role="tablist">
-        {(
-          [
-            ['alerts', `${t('告警历史', 'Alerts')} (${state?.alerts?.length ?? 0})`],
-            ['rejects', `${t('风控拒单', 'Risk Rejections')} (${state?.risk?.recent_rejections?.length ?? 0})`],
-            ['status', t('风控状态', 'Risk Status')],
-          ] as const
-        ).map(([k, labelTxt]) => (
+        {tabs.map(([k, labelTxt]) => (
           <button
             key={k}
             id={`desk-shields-tab-${k}`}

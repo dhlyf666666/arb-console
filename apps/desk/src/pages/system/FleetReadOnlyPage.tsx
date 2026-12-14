@@ -3,53 +3,34 @@
  * 对齐 `fleet.recent_failovers`（`trigger_reason`）与 `memory_mb`。
  */
 
-import React, { useEffect, useState } from 'react';
-import { fmtDateTime, fmtNum, fmtTime, useI18n } from '@arb/web-core';
+import React from 'react';
+import { fmtDateTime, fmtNum, fmtTime, useI18n, usePageTab } from '@arb/web-core';
 import type { DeskStatePayload } from '../../types/deskDomain';
 
 export default function FleetReadOnlyPage({
-  initialTab,
   state,
 }: {
-  initialTab?: string;
   state: DeskStatePayload | null;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'nodes' | 'migrations'>(
-    initialTab === 'migrations' ? 'migrations' : 'nodes'
-  );
   const nodes = state?.fleet?.nodes ?? [];
   const migrations = state?.fleet?.recent_failovers ?? [];
-
-  useEffect(() => {
-    if (initialTab === 'nodes' || initialTab === 'migrations') {
-      setTab(initialTab);
-    }
-  }, [initialTab]);
+  const tabs = [
+    ['nodes', t('执行节点', 'Workers'), nodes.length],
+    ['migrations', t('迁移记录', 'Migrations'), migrations.length],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
 
   return (
     <section id="view-desk-fleet" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="segmented" role="tablist">
-        <button
-          id="desk-fleet-tab-nodes"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'nodes'}
-          className={`seg-btn ${tab === 'nodes' ? 'is-active' : ''}`}
-          onClick={() => setTab('nodes')}
-        >
-          {t('执行节点', 'Workers')} ({nodes.length})
-        </button>
-        <button
-          id="desk-fleet-tab-migrations"
-          type="button"
-          role="tab"
-          aria-selected={tab === 'migrations'}
-          className={`seg-btn ${tab === 'migrations' ? 'is-active' : ''}`}
-          onClick={() => setTab('migrations')}
-        >
-          {t('迁移记录', 'Migrations')} ({migrations.length})
-        </button>
+        {tabs.map(([key, label, count]) => (
+          <button key={key} id={`desk-fleet-tab-${key}`} type="button" role="tab"
+            aria-selected={tab === key} className={`seg-btn ${tab === key ? 'is-active' : ''}`}
+            onClick={() => setTab(key)}>
+            {label} ({count})
+          </button>
+        ))}
       </div>
 
       {tab === 'nodes' ? (

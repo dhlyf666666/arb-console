@@ -29,6 +29,7 @@ export default function LiveMonitorPage({
     <LiveBoard
       prefix="desk"
       state={state}
+      onOpenStrategyDetail={onOpenStrategyDetail}
       actions={item => (
         <button type="button" className="btn btn-xs btn-tinted" onClick={() => onOpenStrategyDetail(item.instance_id)}>
           {t('查看只读详情', 'Inspect Detail')}

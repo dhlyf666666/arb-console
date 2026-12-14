@@ -466,6 +466,8 @@ export function computeRealizedCashLedger(
 export interface StrategyStatusPresentation {
   code:
     | 'running'
+    | 'running_guarded'
+    | 'unconfirmed'
     | 'draining'
     | 'paused'
     | 'loss_tripped'
@@ -479,14 +481,12 @@ export interface StrategyStatusPresentation {
   globalRestrictions: string;
 }
 
-/**
- * 综合策略开关、单实例只平不开关、亏损保护熔断、全局熔断/单所隔离及节点在线状态推导当前策略真实状态。
- */
-export function resolveStrategyStatusPresentation(
+/** 汇总当前快照中作用于该实例的全局限制和交易所隔离原因。 */
+function strategyRestrictions(
   item: InstanceLiveMonitorView,
   state: SharedTelemetryStateView | undefined,
-  isEn = false
-): StrategyStatusPresentation {
+  isEn: boolean
+) {
   const tr = (zh: string, en: string) => (isEn ? en : zh);
   const risk = state?.risk;
   const isolated = new Set((risk?.isolated_venues ?? []).map((v) => v.toLowerCase()));
@@ -508,73 +508,79 @@ export function resolveStrategyStatusPresentation(
       )
     );
   }
-  const globalRestrictions = restrictions.join(' · ');
+  return { globalRestrictions: restrictions.join(' · '), hasRestriction: restrictions.length > 0 };
+}
 
-  if (item.loss_guard_tripped) {
+/** 依据实例状态码展示执行结果，状态码缺失时仅从快照识别限制，不把节点在线当作策略正在运行。 */
+export function resolveStrategyStatusPresentation(
+  item: InstanceLiveMonitorView,
+  state: SharedTelemetryStateView | undefined,
+  isEn = false
+): StrategyStatusPresentation {
+  const tr = (zh: string, en: string) => (isEn ? en : zh);
+  const { globalRestrictions, hasRestriction } = strategyRestrictions(item, state, isEn);
+  const code = item.status_code;
+  const reason = isEn ? item.status_reason_en : item.status_reason_zh;
+
+  if (item.loss_guard_tripped || code === 'loss_guard_tripped') {
     return {
-      code: 'loss_tripped',
-      tone: 'neg',
-      label: tr('亏损保护已停机', 'Loss Guard Tripped'),
-      reason: item.loss_guard_reason || tr('触达策略最大亏损红线，已自动停机保护', 'Max loss cap breached'),
+      code: 'loss_tripped', tone: 'neg', label: tr('亏损保护已停机', 'Loss Guard Tripped'),
+      reason: reason || item.loss_guard_reason || tr('触达策略最大亏损红线，已自动停机保护', 'Max loss cap breached'),
       globalRestrictions,
     };
   }
-
-  if (!item.enabled) {
+  if (!item.enabled || code === 'manually_stopped') {
     return {
-      code: 'paused',
-      tone: 'muted',
-      label: tr('已停用', 'Stopped'),
-      reason: tr('策略处于停用状态，不会发送新订单', 'Strategy is disabled'),
+      code: 'paused', tone: 'muted', label: tr('已停用', 'Stopped'),
+      reason: reason || tr('策略处于停用状态，不会发送新订单', 'Strategy is disabled'),
       globalRestrictions,
     };
   }
-
-  if (risk?.circuit_breaker_active || hitIsolated.length > 0) {
+  if (code === 'risk_suspended' || (!code && hasRestriction)) {
     return {
-      code: 'risk_suspended',
-      tone: 'neg',
-      label: tr('风控挂起', 'Risk Suspended'),
-      reason: globalRestrictions,
+      code: 'risk_suspended', tone: 'neg', label: tr('风控挂起', 'Risk Suspended'),
+      reason: reason || globalRestrictions || tr('已暂停开仓', 'New entries suspended'),
       globalRestrictions,
     };
   }
-
   if (item.node_online === false) {
     return {
-      code: 'node_offline',
-      tone: 'warn',
-      label: tr('节点离线待接管', 'Worker Offline'),
-      reason: tr('承载执行节点心跳超时，等待集群故障转移', 'Assigned worker heartbeat stale'),
+      code: 'node_offline', tone: 'warn', label: tr('节点离线待接管', 'Worker Offline'),
+      reason: tr('执行节点未在线，等待接管', 'Waiting for an online worker'),
       globalRestrictions,
     };
   }
-
-  if (item.pause_new_orders) {
+  if (item.pause_new_orders || code === 'paused_new_orders') {
     return {
-      code: 'draining',
-      tone: 'warn',
-      label: tr('仅收敛禁新单', 'Close-Only'),
-      reason: tr('禁止开立新仓，仅监控并收敛既有对冲持仓', 'New entries paused; managing exits only'),
+      code: 'draining', tone: 'warn', label: tr('暂停新单', 'Close-Only'),
+      reason: reason || tr('禁止开立新仓，仅监控并收敛既有对冲持仓', 'New entries paused, managing exits only'),
       globalRestrictions,
     };
   }
-
   if (item.stage === 'shadow_paper' || item.stage === 'backtest') {
     return {
-      code: 'paper_mode',
-      tone: 'warn',
-      label: tr('影子模拟运行', 'Shadow Paper'),
+      code: 'paper_mode', tone: 'warn', label: tr('影子模拟运行', 'Shadow Paper'),
       reason: tr('实时行情演算与虚拟撮合，不向交易所发送真实订单', 'Live market feed with simulated fills'),
       globalRestrictions,
     };
   }
-
+  if (code === 'running_guarded') {
+    return {
+      code, tone: 'warn', label: tr('运行受限', 'Running (Guarded)'),
+      reason: reason || tr('运行中，受风控或配额限制', 'Running under risk or quota limits'),
+      globalRestrictions,
+    };
+  }
+  if (code === 'running') {
+    return {
+      code: 'running', tone: 'pos', label: tr('实盘运行中', 'Live Running'),
+      reason: tr('正实时扫描价差并受事前风控保护执行', 'Scanning live books under pre-trade risk guards'),
+      globalRestrictions,
+    };
+  }
   return {
-    code: 'running',
-    tone: 'pos',
-    label: tr('实盘运行中', 'Live Running'),
-    reason: tr('正实时扫描价差并受事前风控保护执行', 'Scanning live books under pre-trade risk guards'),
+    code: 'unconfirmed', tone: 'muted', label: tr('状态待确认', 'Unconfirmed'),
+    reason: reason || tr('已启用，等待确认执行状态', 'Enabled, awaiting execution status'),
     globalRestrictions,
   };
 }

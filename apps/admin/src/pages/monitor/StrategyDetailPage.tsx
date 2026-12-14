@@ -14,6 +14,7 @@ import {
   getStageLabel,
   resolveStrategyStatusPresentation,
   useI18n,
+  usePageTab,
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
@@ -77,7 +78,6 @@ export default function StrategyDetailPage({
   onOpenGuide,
 }: StrategyDetailPageProps): React.ReactElement {
   const { isEn, t } = useI18n();
-  const [tab, setTab] = useState<'ledger' | 'executions' | 'candidates' | 'orders'>('ledger');
   const [runtimeSnap, setRuntimeSnap] = useState<StrategyRuntimeDetailResponse | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -292,6 +292,13 @@ export default function StrategyDetailPage({
   const orders = ledger?.order_history ?? [];
   const trades = ledger?.trade_history ?? [];
 
+  const tabs = [
+    ['ledger', `${t('关联实仓与现货', 'Positions & Spot')} (${openPerps.length + spotBalances.length})`],
+    ['executions', t('该策略成交回报', 'Executions')],
+    ['candidates', t('实时候选差价信号', 'Candidate Signals')],
+    ['orders', `${t('委托与交易所流水', 'Orders & Fills')} (${orders.length + trades.length})`],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   return (
     <section id="adm-strategy-detail" className="strategy-detail">
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10 }}>
@@ -356,14 +363,7 @@ export default function StrategyDetailPage({
       </div>
 
       <div className="segmented" role="tablist">
-        {(
-          [
-            ['ledger', `${t('关联实仓与现货', 'Positions & Spot')} (${openPerps.length + spotBalances.length})`],
-            ['executions', t('该策略成交回报', 'Executions')],
-            ['candidates', t('实时候选差价信号', 'Candidate Signals')],
-            ['orders', `${t('委托与交易所流水', 'Orders & Fills')} (${orders.length + trades.length})`],
-          ] as const
-        ).map(([k, labelTxt]) => (
+        {tabs.map(([k, labelTxt]) => (
           <button
             key={k}
             type="button"

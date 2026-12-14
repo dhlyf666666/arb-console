@@ -2,9 +2,9 @@
  * 观测台单策略运行详情只读单页（`#strategy-detail`）：物理剔除一切启停与平仓写操作。
  */
 
-import React, { useState } from 'react';
+import React from 'react';
 import { getArchetypeLabel, getStageLabel } from '@arb/web-core';
-import { PnlAmount, RecordStatus, useI18n } from '@arb/web-core';
+import { PnlAmount, RecordStatus, useI18n, usePageTab } from '@arb/web-core';
 import type { DeskStatePayload, InstanceLiveMonitorView, StrategyArchetype } from '../../types/deskDomain';
 import { hedgeTotals, reconcileLivePositions, resolveStrategyStatusPresentation } from '@arb/web-core';
 import { bpsToPctText, fmtDateTime, fmtNum, fmtTime } from '@arb/web-core';
@@ -21,7 +21,6 @@ export default function StrategyDetailPage({
   onOpenGuide: (archetype: string) => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
-  const [tab, setTab] = useState<'positions' | 'executions' | 'candidates' | 'config'>('positions');
 
   const item: InstanceLiveMonitorView =
     state?.live_strategies?.find((s) => s.instance_id === instanceId) || {
@@ -40,6 +39,13 @@ export default function StrategyDetailPage({
   const executions = item.recent_executions ?? [];
   const candidates = item.recent_candidates ?? [];
 
+  const tabs = [
+    ['positions', `${t('关联对冲持仓', 'Open Hedges')} (${reconciled.groups.length})`],
+    ['executions', `${t('最近成交与回滚', 'Executions')} (${executions.length})`],
+    ['candidates', `${t('候选差价信号', 'Candidate Signals')} (${candidates.length})`],
+    ['config', t('只读参数概要', 'Parameters')],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   return (
     <section id="strategy-detail" className="strategy-detail">
       <div className="detail-heading">
@@ -72,14 +78,7 @@ export default function StrategyDetailPage({
       </div>
 
       <div className="segmented" role="tablist">
-        {(
-          [
-            ['positions', `${t('关联对冲持仓', 'Open Hedges')} (${reconciled.groups.length})`],
-            ['executions', `${t('最近成交与回滚', 'Executions')} (${executions.length})`],
-            ['candidates', `${t('候选差价信号', 'Candidate Signals')} (${candidates.length})`],
-            ['config', t('只读参数概要', 'Parameters')],
-          ] as const
-        ).map(([k, labelTxt]) => (
+        {tabs.map(([k, labelTxt]) => (
           <button
             key={k}
             type="button"

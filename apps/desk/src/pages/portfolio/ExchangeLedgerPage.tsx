@@ -3,7 +3,7 @@
  * 100% 对齐 `DeskPublicPosition`、`DeskPublicOrder` 与 `DeskPublicTrade` 编译期白名单 DTO 字段。
  */
 
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import {
   fmtDateTime,
   fmtNum,
@@ -12,38 +12,28 @@ import {
   liquidationDistance,
   trimQuantityZeros,
   useI18n,
+  usePageTab,
 } from '@arb/web-core';
 import type { DeskStatePayload } from '../../types/deskDomain';
 
 export default function ExchangeLedgerPage({
-  initialTab,
   state,
 }: {
-  initialTab?: string;
   state: DeskStatePayload | null;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [sec, setSec] = useState<'positions' | 'orders' | 'trades'>(
-    (initialTab as 'positions' | 'orders' | 'trades') || 'positions'
-  );
   const ledger = state?.exchange_ledger;
 
-  useEffect(() => {
-    if (initialTab === 'positions' || initialTab === 'orders' || initialTab === 'trades') {
-      setSec(initialTab);
-    }
-  }, [initialTab]);
-
+  const tabs = [
+    ['positions', `${t('实时仓位', 'Positions')} (${ledger?.positions?.length ?? 0})`],
+    ['orders', `${t('委托订单', 'Orders')} (${ledger?.orders?.length ?? 0})`],
+    ['trades', `${t('成交记录', 'Fills')} (${ledger?.trades?.length ?? 0})`],
+  ] as const;
+  const [sec, setSec] = usePageTab(tabs);
   return (
     <section id="view-desk-exchange-ledger" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div className="segmented" role="tablist">
-        {(
-          [
-            ['positions', `${t('实时仓位', 'Positions')} (${ledger?.positions?.length ?? 0})`],
-            ['orders', `${t('委托订单', 'Orders')} (${ledger?.orders?.length ?? 0})`],
-            ['trades', `${t('成交记录', 'Fills')} (${ledger?.trades?.length ?? 0})`],
-          ] as const
-        ).map(([k, labelTxt]) => (
+        {tabs.map(([k, labelTxt]) => (
           <button
             key={k}
             type="button"

@@ -1,7 +1,4 @@
-/**
- * 历史 Tick 与 Parquet 特征回放回测实验室单页（`adm-backtest`）：
- * 严格对齐后端 `BacktestRequest` 请求契约与 `{ ok, report: BacktestReport }` 响应结构。
- */
+/** 管理端历史行情回测表单与结果摘要。 */
 
 import React, { useState } from 'react';
 import {
@@ -16,6 +13,26 @@ import {
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { BacktestReportView, StrategyArchetype } from '../../types/domain';
 
+const MIN_REPLAY_TICKS = 50;
+
+/** 在接口边界核验展示字段，避免把对象作为 React 子节点渲染，保留有效的零值。 */
+function hasReportMetrics(report?: BacktestReportView): report is BacktestReportView {
+  if (!report) return false;
+  const counts = [report.ticks_replayed, report.total_signals, report.executed_trades, report.missed_by_latency_decay];
+  const metrics = [
+    report.win_rate_pct,
+    report.gross_pnl_usd,
+    report.total_fees_usd,
+    report.net_pnl_usd,
+    report.return_pct,
+    report.max_drawdown_usd,
+    report.sharpe_ratio,
+  ];
+  return counts.every(count => Number.isSafeInteger(count) && count >= 0)
+    && metrics.every(value => parseStrictFiniteNumber(value) !== null);
+}
+
+/** 保留用户填写的回测参数，仅展示最近一次成功校验的回测结果。 */
 export default function BacktestPage({
   apiConfig,
   onToast,
@@ -35,6 +52,7 @@ export default function BacktestPage({
   const [report, setReport] = useState<BacktestReportView | null>(null);
   const [busy, setBusy] = useState(false);
 
+  /** 提交表单后清空旧报告，回测失败时保留输入供用户重试。 */
   const runBacktest = async (e: React.FormEvent) => {
     e.preventDefault();
     const cap = parseStrictFiniteNumber(initialCapitalUsd);
@@ -44,24 +62,23 @@ export default function BacktestPage({
     const fee = parseStrictFiniteNumber(feeBpsPerLeg);
     const ticks = parseStrictFiniteNumber(ticksCount);
 
-    if (
-      cap === null ||
-      cap <= 0 ||
-      notional === null ||
-      notional <= 0 ||
-      minSpread === null ||
-      rtt === null ||
-      rtt < 0 ||
-      fee === null ||
-      fee < 0 ||
-      ticks === null ||
-      ticks < 50
-    ) {
-      onToast(t('请填写合法的回测资金、净差价、延迟与 Tick 步数 (>= 50)', 'Please enter valid backtest parameters (ticks >= 50)'), true);
+    const validCapital = cap !== null && cap > 0;
+    const validOrder = notional !== null && notional > 0;
+    const validLatency = rtt !== null && rtt >= 0;
+    const validFee = fee !== null && fee >= 0;
+    const validTicks = ticks !== null && ticks >= MIN_REPLAY_TICKS;
+    const validPricing = validCapital && validOrder && minSpread !== null;
+    const validReplay = validLatency && validFee && validTicks;
+    if (!validPricing || !validReplay) {
+      onToast(t(
+        `请检查回测参数，回放步数至少为 ${MIN_REPLAY_TICKS}。`,
+        `Check the backtest parameters and provide at least ${MIN_REPLAY_TICKS} ticks.`
+      ), true);
       return;
     }
 
     setBusy(true);
+    setReport(null);
     try {
       const res = await adminApiFetch<{ ok: boolean; report?: BacktestReportView }>(
         apiConfig,
@@ -80,7 +97,11 @@ export default function BacktestPage({
           }),
         }
       );
-      setReport(res.report ?? (res as unknown as BacktestReportView));
+      if (res?.ok !== true || !hasReportMetrics(res.report)) {
+        onToast(t('回测报告缺失或格式异常，请重试。', 'The backtest report is missing or invalid. Please retry.'), true);
+        return;
+      }
+      setReport(res.report);
       onToast(t('真实历史行情与延迟损耗回测完成', 'Historical replay backtest completed'));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
@@ -170,7 +191,7 @@ export default function BacktestPage({
             <input
               className="mono"
               type="number"
-              min={50}
+              min={MIN_REPLAY_TICKS}
               max={50000}
               value={ticksCount}
               onChange={(e) => setTicksCount(e.target.value)}

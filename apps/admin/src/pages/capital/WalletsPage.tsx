@@ -11,6 +11,7 @@ import {
   fmtUsd,
   parseStrictFiniteNumber,
   useI18n,
+  usePageTab,
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
@@ -34,7 +35,6 @@ export default function WalletsPage({
   onRequestConfirm: (opts: Omit<ConfirmDialogState, 'open'>) => Promise<boolean>;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'wallets' | 'portfolio' | 'positions'>('wallets');
 
   const [balEx, setBalEx] = useState<ExchangeId>('binance');
   const [balAsset, setBalAsset] = useState('USDT');
@@ -217,16 +217,16 @@ export default function WalletsPage({
     }
   };
 
+  const tabs = [
+    ['wallets', t('六所钱包与充提护盾', 'Venue Wallets & D/W Shield')],
+    ['portfolio', t('仿真资金注入与跨所调仓', 'Paper Portfolio & Rebalance')],
+    ['positions', `${t('在途组合持仓与资金费结算', 'Positions & Funding')} (${openPositions.length})`],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   return (
     <section id="view-adm-wallets" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="segmented" role="tablist">
-        {(
-          [
-            ['wallets', t('六所钱包与充提护盾', 'Venue Wallets & D/W Shield')],
-            ['portfolio', t('仿真资金注入与跨所调仓', 'Paper Portfolio & Rebalance')],
-            ['positions', `${t('在途组合持仓与资金费结算', 'Positions & Funding')} (${openPositions.length})`],
-          ] as const
-        ).map(([k, labelTxt]) => (
+        {tabs.map(([k, labelTxt]) => (
           <button
             key={k}
             id={`adm-wallets-tab-${k}`}

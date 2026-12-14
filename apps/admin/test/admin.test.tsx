@@ -21,6 +21,7 @@ import {
   groupStrategyRecords,
   hedgeTotals,
   I18nProvider,
+  type InstanceLiveMonitorView,
   invokeBrowserPasskeyLogin,
   invokeBrowserPasskeyRegistration,
   liquidationDistance,
@@ -537,6 +538,94 @@ const testExchangeAccount = {
   query_rate_limit_per_sec: 20,
   ws_user_stream_enabled: true,
 } as const;
+
+describe('实盘运行看板策略标识', () => {
+  it('无持仓时按快照显示唯一启用实例，打开正确详情，停用或断开后移除旧名称', () => {
+    const inspect = vi.fn();
+    const instances = Array.from({ length: 5 }, (_, index) => ({
+      instance_id: `live-${index}`, name: `实盘策略 ${index}`, enabled: index === 3,
+      status_code: index === 3 ? 'running' : 'manually_stopped',
+    }));
+    const board = (rows?: InstanceLiveMonitorView[]) => (
+      <I18nProvider>
+        <LiveMonitorPage state={rows ? { positions: [], live_strategies: rows } : null} apiConfig={{ apiOrigin: '', token: null }}
+          onToast={vi.fn()} onRefresh={vi.fn()} onRequestConfirm={vi.fn()} onOpenStrategyDetail={inspect} />
+      </I18nProvider>
+    );
+    const { rerender } = render(board(instances));
+    expect(screen.getByText('1 / 5 已启用')).toBeTruthy();
+    expect(screen.getByText('实盘运行中')).toBeTruthy();
+    expect(screen.queryByText('实盘策略 0')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '实盘策略 3' }));
+    expect(inspect).toHaveBeenCalledWith('live-3');
+
+    rerender(board([{ ...instances[3], status_code: 'risk_suspended', status_reason_zh: '账户杠杆冲突' }]));
+    expect(screen.getByText('风控挂起').title).toBe('账户杠杆冲突');
+    expect(screen.queryByText('实盘运行中')).toBeNull();
+    rerender(board([instances[0]]));
+    expect(screen.getByText('0 / 1 已启用')).toBeTruthy();
+    expect(screen.queryByText('实盘策略 3')).toBeNull();
+    rerender(board(instances));
+    rerender(board());
+    expect(screen.queryByRole('group', { name: '已启用的实盘策略' })).toBeNull();
+  });
+
+  it('区分执行状态、节点心跳与配置开关，未确认时不显示实盘运行中', () => {
+    const instance = { instance_id: 'live-1', name: '费率差', enabled: true, node_online: true };
+    const status = (fields: Partial<InstanceLiveMonitorView>) => resolveStrategyStatusPresentation({ ...instance, ...fields }, {});
+    expect(status({}).code).toBe('unconfirmed');
+    expect(status({ status_code: 'unknown' }).code).toBe('unconfirmed');
+    expect(status({ status_code: 'paused_new_orders' }).code).toBe('draining');
+    expect(status({ status_code: 'running_guarded' }).code).toBe('running_guarded');
+    expect(status({ status_code: 'running', node_online: false }).code).toBe('node_offline');
+    expect(status({ status_code: 'running', stage: 'shadow_paper' }).code).toBe('paper_mode');
+    expect(status({ status_code: 'running', loss_guard_tripped: true }).code).toBe('loss_tripped');
+  });
+});
+
+describe('实盘运行看板历史仓位', () => {
+  it('隔离在途和历史操作，保留同币对组合与单腿各自的数量和盈亏', () => {
+    const hedge = {
+      id: 'open', exchange: 'binance', short_exchange: 'bybit', symbol: 'BTC/USDT', base_qty: '0.0010', status: 'open',
+    } as const;
+    const archived = {
+      uid: 'single', symbol: 'ETH/USDT', exchange: 'bybit', direction: 'SHORT', instrument: 'perp',
+      closed_qty: '0.0250', closed_at_ms: 1700000030000, realized_pnl_usd: '0',
+    } as const;
+    const state = {
+      positions: [
+        hedge,
+        { ...hedge, id: 'closed', symbol: archived.symbol, status: 'closed', closed_at_ms: 1700000020000,
+          net_pnl_usd: '-0.125', close_reason: '价差收敛' },
+        { ...hedge, id: 'unknown', symbol: 'OP/USDT', status: 'closed', closed_at_ms: null },
+      ],
+      exchange_ledger: { closed_positions: [archived] },
+    };
+    const { container } = render(
+      <I18nProvider>
+        <LiveMonitorPage state={state} apiConfig={{ apiOrigin: '', token: null }}
+          onToast={vi.fn()} onRefresh={vi.fn()} onRequestConfirm={vi.fn()} onOpenStrategyDetail={vi.fn()} />
+      </I18nProvider>
+    );
+    const openTab = screen.getByRole('tab', { name: /对冲持仓\s*1/ });
+    expect(screen.queryByText(archived.symbol)).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /历史仓位\s*3/ }));
+    expect(screen.queryByText(hedge.symbol)).toBeNull();
+    expect(screen.queryByRole('button', { name: /平仓|结算/ })).toBeNull();
+    const rows = container.querySelectorAll('tbody tr');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain('0.025');
+    expect(rows[0].textContent).toContain('$0.0000');
+    expect(rows[1].textContent).toContain('价差收敛');
+    expect(rows[1].textContent).toContain('−$0.1250');
+    expect(rows[2].querySelector('td:last-child strong')?.textContent).toBe('—');
+    fireEvent.change(screen.getByRole('combobox', { name: '记录来源' }), { target: { value: 'venue' } });
+    expect(container.querySelectorAll('tbody tr')).toHaveLength(1);
+    expect(screen.getByText(archived.symbol)).toBeTruthy();
+    fireEvent.click(openTab);
+    expect(screen.getByRole('button', { name: '平仓' })).toBeTruthy();
+  });
+});
 
 describe('交易所账户与密钥', () => {
   const actions = {

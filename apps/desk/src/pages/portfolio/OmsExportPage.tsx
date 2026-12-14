@@ -3,7 +3,7 @@
  * 对齐顶层 `state.dust`（`DustItemView`）与 `state.discovered_triangles`（`TriangularCycleConfig`）。
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   RecordStatus,
   fmtDateTime,
@@ -11,32 +11,22 @@ import {
   fmtUsd,
   trimQuantityZeros,
   useI18n,
+  usePageTab,
 } from '@arb/web-core';
 import { deskApiFetch, type DeskApiClientConfig } from '../../api/deskHttpClient';
 import type { DeskStatePayload } from '../../types/deskDomain';
 
 export default function OmsExportPage({
-  initialTab,
   state,
   apiConfig,
   onToast,
 }: {
-  initialTab?: string;
   state: DeskStatePayload | null;
   apiConfig: DeskApiClientConfig;
   onToast: (msg: string, isError?: boolean) => void;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'executions' | 'dust' | 'triangles'>(
-    (initialTab as 'executions' | 'dust' | 'triangles') || 'executions'
-  );
   const [execFilter, setExecFilter] = useState('all');
-
-  useEffect(() => {
-    if (initialTab === 'executions' || initialTab === 'dust' || initialTab === 'triangles') {
-      setTab(initialTab);
-    }
-  }, [initialTab]);
 
   const filteredExecs = useMemo(() => {
     const list = state?.recent_executions ?? [];
@@ -63,17 +53,17 @@ export default function OmsExportPage({
     }
   };
 
+  const tabs = [
+    ['executions', t('成交流水', 'Executions')],
+    ['dust', `${t('碎币余额', 'Dust Balances')} (${state?.dust?.length ?? 0})`],
+    ['triangles', `${t('三角套利路径', 'Triangular Routes')} (${state?.discovered_triangles?.length ?? 0})`],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   return (
     <section id="view-desk-oms" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <div className="segmented" role="tablist">
-          {(
-            [
-              ['executions', t('成交流水', 'Executions')],
-              ['dust', `${t('碎币余额', 'Dust Balances')} (${state?.dust?.length ?? 0})`],
-              ['triangles', `${t('三角套利路径', 'Triangular Routes')} (${state?.discovered_triangles?.length ?? 0})`],
-            ] as const
-          ).map(([k, labelTxt]) => (
+          {tabs.map(([k, labelTxt]) => (
             <button
               key={k}
               id={`desk-oms-tab-${k}`}
