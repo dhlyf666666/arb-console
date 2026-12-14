@@ -40,7 +40,11 @@ export type StrategyArchetype =
   | 'quant_hl_cascade'
   | 'lead_lag_maker_basis_mr'
   | 'quant_funding_snapback'
-  | 'quant_ofi_lead_lag';
+  | 'quant_ofi_lead_lag'
+  | 'quant_adaptive_grid'
+  | 'quant_pair_mean_reversion'
+  | 'quant_bollinger_limit_fade'
+  | 'quant_as_market_maker';
 
 export type InstanceLifecycleStage =
   | 'backtest'

@@ -68,6 +68,10 @@ export const ARCHETYPE_DEFAULT_TEMPLATE_IDS: Record<StrategyArchetype, string> =
   lead_lag_maker_basis_mr: 'tpl-lead-lag-maker-basis-mr',
   quant_funding_snapback: 'tpl-quant-funding-snapback',
   quant_ofi_lead_lag: 'tpl-quant-ofi-lead-lag',
+  quant_adaptive_grid: 'tpl-quant-adaptive-grid',
+  quant_pair_mean_reversion: 'tpl-quant-pair-mr',
+  quant_bollinger_limit_fade: 'tpl-quant-bb-limit-fade',
+  quant_as_market_maker: 'tpl-quant-as-mm',
 };
 
 export const BUILTIN_PRESET_METADATA: Partial<Record<StrategyArchetype, PresetTemplateItem>> = {
@@ -161,6 +165,9 @@ export default function WizardPage({
     }
     if (arch === 'stablecoin_bridge_fx') {
       return ['USDC/USDT', 'BTC/USDT', 'BTC/USDC'];
+    }
+    if (arch === 'quant_pair_mean_reversion') {
+      return ['OP/USDT', 'ARB/USDT', 'SOL/USDT', 'AVAX/USDT', 'ETH/USDT', 'BTC/USDT'];
     }
     return [...DEFAULT_PRESET_SYMBOLS];
   };

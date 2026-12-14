@@ -22,6 +22,7 @@ import {
 import type {
   AdminUserSession,
   DashboardStatePayload,
+  DeskPublicPosition,
   ExchangeAccount,
   RolePermissionsView,
   StrategyInstance,
@@ -141,7 +142,8 @@ export function App(): React.ReactElement {
 
   const [activeView, setActiveView] = useState<AdminViewId>('adm-overview');
   const [activeSubTab, setActiveSubTab] = useState<string | undefined>(undefined);
-  const [detailInstanceId, setDetailInstanceId] = useState<string | null>(null);
+  // 账本入口保留原仓位用于详情定位，返回时一并清除。
+  const [detail, setDetail] = useState<{ instanceId: string; position?: DeskPublicPosition } | null>(null);
   const dashState = useAdminTelemetryStore((s) => s.snapshot);
   const applyFullSnapshot = useAdminTelemetryStore((s) => s.applyFullSnapshot);
   const resetTelemetry = useAdminTelemetryStore((s) => s.resetTelemetry);
@@ -190,6 +192,7 @@ export function App(): React.ReactElement {
   }, []);
 
   const clearLocalSession = useCallback(() => {
+    setDetail(null);
     setAuthState(null);
     resetTelemetry();
     try {
@@ -356,11 +359,11 @@ export function App(): React.ReactElement {
   const { wsStatus } = useScopedAdminWebSocket({
     enabled: isAuthenticated,
     apiConfig,
-    activeView: detailInstanceId ? 'adm-live-monitor' : activeView,
+    activeView: detail ? 'adm-live-monitor' : activeView,
   });
 
   const handleSelectView = useCallback((viewId: AdminViewId, tab?: string) => {
-    setDetailInstanceId(null);
+    setDetail(null);
     setActiveView(viewId);
     setActiveSubTab(tab);
   }, []);
@@ -449,7 +452,7 @@ export function App(): React.ReactElement {
             onToast={pushToast}
             onRefresh={refreshState}
             onRequestConfirm={requestConfirm}
-            onOpenStrategyDetail={(id) => setDetailInstanceId(id)}
+            onOpenStrategyDetail={(instanceId) => setDetail({ instanceId })}
           />
         );
       case 'adm-strategy-records':
@@ -461,6 +464,7 @@ export function App(): React.ReactElement {
             state={dashState}
             apiConfig={apiConfig}
             onRefreshGlobal={refreshState}
+            onOpenStrategyDetail={(instanceId, position) => setDetail({ instanceId, position })}
             onToast={pushToast}
           />
         );
@@ -547,7 +551,7 @@ export function App(): React.ReactElement {
               setEditingInstance(inst);
               setInstanceModalOpen(true);
             }}
-            onOpenStrategyDetail={(id) => setDetailInstanceId(id)}
+            onOpenStrategyDetail={(instanceId) => setDetail({ instanceId })}
           />
         );
       case 'adm-leaderboard':
@@ -712,18 +716,19 @@ export function App(): React.ReactElement {
           }
         >
           {/* 进入详情时保留原列表的筛选条件、页码和选中标签。 */}
-          <React.Activity mode={detailInstanceId ? 'hidden' : 'visible'}>
+          <React.Activity mode={detail ? 'hidden' : 'visible'}>
             {renderActivePage()}
           </React.Activity>
-          {detailInstanceId && (
+          {detail && (
             <StrategyDetailPage
-              instanceId={detailInstanceId}
+              instanceId={detail.instanceId}
+              ledgerPosition={detail.position}
               state={dashState}
               apiConfig={apiConfig}
               onToast={pushToast}
               onRefresh={refreshState}
               onRequestConfirm={requestConfirm}
-              onBack={() => setDetailInstanceId(null)}
+              onBack={() => setDetail(null)}
               onOpenGuide={(arch) => setGuideModalArch(arch)}
             />
           )}

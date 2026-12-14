@@ -43,3 +43,41 @@
   }
   .top-toolbar:has(.global-status) .toolbar-actions .btn { flex: 1; }
 }
+
+/* 账本中始终能看到详情入口，进入策略后以同一行标明来源。 */
+.ledger-positions :is(th, td):last-child {
+  position: sticky;
+  right: 0;
+  text-align: right;
+  background: var(--bg-1);
+}
+.ledger-positions th:last-child { background: var(--bg-0); }
+.strategy-detail tr[data-ledger-match] { background: var(--accent-blue-tint); }
+.strategy-detail tr[data-ledger-match] td:first-child { box-shadow: inset 3px 0 var(--accent); }
+
+/* 窄屏把数值和列名成对排在操作下方，避免固定列遮住数量。 */
+@media (max-width: 640px) {
+  .ledger-positions, .ledger-positions tbody { display: block; }
+  .ledger-positions thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .ledger-position {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 14px var(--inset);
+    overflow-wrap: anywhere;
+  }
+  .ledger-position + .ledger-position { border-top: 1px solid var(--separator); }
+  .ledger-position td { padding: 0; border: none; }
+  .ledger-position td:first-child { grid-area: 2 / 1; font-size: var(--text-caption-1); }
+  .ledger-position td:first-child .muted { display: inline; margin-left: 6px; }
+  .ledger-position td:nth-child(2) { grid-area: 1 / 1; }
+  .ledger-position td:last-child { position: static; grid-area: 1 / 2 / 3; background: transparent; }
+  .ledger-position td[data-label] { grid-column: 1 / -1; display: flex; justify-content: space-between; gap: 8px; text-align: right; }
+  .ledger-position td[data-label]::before {
+    content: attr(data-label);
+    color: var(--label-2);
+    font-family: var(--font-sans);
+    text-align: left;
+  }
+}

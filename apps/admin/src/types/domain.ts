@@ -8,6 +8,7 @@ import type {
   DeskPublicOrder,
   DeskPublicPosition,
   DeskPublicTrade,
+  DeskPublicVenueLedgerStatus,
   ExchangeId,
   InstanceLifecycleStage,
   InstrumentType,
@@ -456,7 +457,8 @@ export interface BacktestReportView {
   equity_curve?: Array<{ tick_idx: number; timestamp_ms: number; equity_usd: string | number }>;
 }
 
-export interface AdminExchangeLedgerView extends Omit<DeskPublicExchangeLedger, 'positions' | 'orders' | 'trades'> {
+export interface AdminExchangeLedgerView extends Omit<DeskPublicExchangeLedger, 'positions' | 'orders' | 'trades' | 'account_statuses'> {
+  account_statuses?: Array<DeskPublicVenueLedgerStatus & { account_id: string }>;
   positions?: Array<DeskPublicPosition & { account_id?: string }>;
   orders?: Array<DeskPublicOrder & { account_id?: string }>;
   trades?: Array<DeskPublicTrade & { account_id?: string }>;

@@ -20,6 +20,8 @@ export function defaultOptimalLeverageForArchetype(archetype: string): number {
     case 'cross_perp_funding_arb':
     case 'perp_basis_mean_reversion':
     case 'quant_funding_snapback':
+    case 'quant_adaptive_grid':
+    case 'quant_pair_mean_reversion':
       return 3;
     case 'dislocation_wick_sniper':
     case 'quant_hl_cascade':
@@ -27,6 +29,8 @@ export function defaultOptimalLeverageForArchetype(archetype: string): number {
     case 'quant_vol_breakout':
     case 'quant_xs_momentum':
     case 'quant_ml_gbdt':
+    case 'quant_bollinger_limit_fade':
+    case 'quant_as_market_maker':
       return 2;
     default:
       return 1;

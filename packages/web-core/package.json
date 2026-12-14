@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Zero-admin shared foundation for ArbitrageOS consoles: Apple HIG CSS tokens, i18n, BigInt dual-leg reconciliation math, WebAuthn codecs, 18-strategy specs, and records attribution engine.",
+  "description": "Zero-admin shared foundation for ArbitrageOS consoles: Apple HIG CSS tokens, i18n, BigInt dual-leg reconciliation math, WebAuthn codecs, 22-strategy specs, and records attribution engine.",
   "exports": {
     ".": "./src/index.ts",
     "./apple-hig.css": "./src/styles/apple-hig.css"

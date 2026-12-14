@@ -4,22 +4,23 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
-import { useI18n } from '@arb/web-core';
-import type { DashboardStatePayload } from '../../types/domain';
-import { fmtDateTime, fmtNum } from '@arb/web-core';
-import { computeRealizedCashLedger } from '@arb/web-core';
+import { computeRealizedCashLedger, fmtDateTime, fmtNum, useI18n } from '@arb/web-core';
+import type { DashboardStatePayload, DeskPublicPosition } from '../../types/domain';
+import { LedgerPositions } from './LedgerPositions';
 
 export default function ExchangeLedgerPage({
   initialTab,
   state,
   apiConfig,
   onRefreshGlobal,
+  onOpenStrategyDetail,
   onToast,
 }: {
   initialTab?: string;
   state: DashboardStatePayload | null;
   apiConfig: ApiClientConfig;
   onRefreshGlobal: () => Promise<void>;
+  onOpenStrategyDetail: (instanceId: string, position: DeskPublicPosition) => void;
   onToast: (msg: string, isError?: boolean) => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
@@ -76,7 +77,8 @@ export default function ExchangeLedgerPage({
         </div>
         <div className="kpi-card">
           <span className="kpi-label">{t('同步在途合约仓位', 'Synced Open Positions')}</span>
-          <div className="kpi-value">{ledger?.open_positions_count ?? positions.length}</div>
+          <div className="kpi-value">{ledger?.open_positions_count ?? ledger?.positions?.length ?? '—'}</div>
+          <div className="kpi-sub">{t('最近同步', 'Last sync')} {fmtDateTime(ledger?.last_synced_at_ms)}</div>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">{t('当前挂单 / 历史委托', 'Open / Total Orders')}</span>
@@ -136,58 +138,13 @@ export default function ExchangeLedgerPage({
       </div>
 
       {section === 'positions' ? (
-        <div className="panel">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('账户 / 交易所', 'Account / Exchange')}</th>
-                  <th>{t('币对 / 方向', 'Symbol / Side')}</th>
-                  <th>{t('数量 / 名义价值', 'Qty / Notional')}</th>
-                  <th>{t('开仓价 → 标记价', 'Entry → Mark')}</th>
-                  <th>{t('杠杆 / 强平价', 'Leverage / Liq')}</th>
-                  <th>{t('浮动盈亏', 'Unrealized PnL')}</th>
-                </tr>
-              </thead>
-              <tbody id="adm-exl-positions-tbody">
-                {positions.length > 0 ? (
-                  positions.map((p) => (
-                    <tr key={p.uid || `${p.exchange}-${p.account_id || ''}-${p.symbol}-${p.direction}`}>
-                      <td className="mono">
-                        <strong>{String(p.exchange).toUpperCase()}</strong>
-                        {p.account_id ? <div className="muted">{p.account_id}</div> : null}
-                      </td>
-                      <td>
-                        <strong>{p.symbol}</strong>{' '}
-                        <span className={`tag ${p.direction === 'LONG' ? 'tag-positive' : 'tag-cyan'}`}>
-                          {p.direction}
-                        </span>
-                      </td>
-                      <td className="mono">
-                        {p.quantity} (${fmtNum(p.notional_usd ?? 0, 2)})
-                      </td>
-                      <td className="mono">
-                        ${fmtNum(p.entry_price, 4)} → ${fmtNum(p.mark_price, 4)}
-                      </td>
-                      <td className="mono">
-                        {p.leverage ?? 1}× · {p.liquidation_price ? `$${fmtNum(p.liquidation_price, 4)}` : '—'}
-                      </td>
-                      <td className={`mono ${Number(p.unrealized_pnl_usd ?? 0) >= 0 ? 'pos' : 'neg'}`}>
-                        ${fmtNum(p.unrealized_pnl_usd ?? 0, 4)}
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={6} className="muted">
-                      {t('当前无交易所同步实仓', 'No live exchange positions')}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
+        <LedgerPositions
+          key={venueFilter}
+          positions={positions}
+          state={state}
+          apiConfig={apiConfig}
+          onOpenStrategyDetail={onOpenStrategyDetail}
+        />
       ) : null}
 
       {section === 'orders' ? (

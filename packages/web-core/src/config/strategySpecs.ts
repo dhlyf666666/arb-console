@@ -1,5 +1,5 @@
 /**
- * 18 大套利与量化策略完整中英双语生产部署规格、适用/不适用场景及 17 大机会算法分类元数据。
+ * 22 大套利、震荡做市与量化策略完整中英双语生产部署规格、适用/不适用场景及 21 大机会算法分类元数据。
  */
 
 import type { StrategyArchetype } from '../types/shared';
@@ -23,6 +23,10 @@ export const ALL_STRATEGY_ARCHETYPES: readonly StrategyArchetype[] = [
   'lead_lag_maker_basis_mr',
   'quant_funding_snapback',
   'quant_ofi_lead_lag',
+  'quant_adaptive_grid',
+  'quant_pair_mean_reversion',
+  'quant_bollinger_limit_fade',
+  'quant_as_market_maker',
 ] as const;
 
 export const ARCH_LABELS_ZH: Record<StrategyArchetype, string> = {
@@ -44,6 +48,10 @@ export const ARCH_LABELS_ZH: Record<StrategyArchetype, string> = {
   lead_lag_maker_basis_mr: '主所领航-从所被动基差回归做市',
   quant_funding_snapback: '整点资金费结算瞬时回吐捕捉',
   quant_ofi_lead_lag: '开源 CKS 多档订单流与主从领航',
+  quant_adaptive_grid: '震荡 ATR 动态波动率熔断网格',
+  quant_pair_mean_reversion: '震荡同板块协整配对均值回归',
+  quant_bollinger_limit_fade: '震荡通道极值挂单墙被动接针',
+  quant_as_market_maker: '震荡 A-S 库存偏斜被动做市',
 };
 
 export const ARCH_LABELS_EN: Record<StrategyArchetype, string> = {
@@ -65,6 +73,10 @@ export const ARCH_LABELS_EN: Record<StrategyArchetype, string> = {
   lead_lag_maker_basis_mr: 'Lead-Lag Passive Maker Basis Mean-Reversion',
   quant_funding_snapback: 'Quant Post-Funding Settlement Snapback',
   quant_ofi_lead_lag: 'Quant CKS Multi-Level OFI & VAMP Lead-Lag',
+  quant_adaptive_grid: 'Adaptive ATR Maker Grid w/ Trend Breaker',
+  quant_pair_mean_reversion: 'Cointegrated Sector Pair Mean-Reversion',
+  quant_bollinger_limit_fade: 'Bollinger & L2 Wall Passive Limit Fade',
+  quant_as_market_maker: 'Avellaneda-Stoikov Inventory-Skewed MM',
 };
 
 export function getArchetypeLabel(key: string, isEn = false): string {
@@ -353,6 +365,58 @@ export const STRATEGY_DEPLOY_SPECS: Record<StrategyArchetype, StrategyScenarioIn
     minCapitalUsd: '$1,000',
     recommendedSpreadBps: '6.0 bps',
   },
+  quant_adaptive_grid: {
+    bestFitZh: '主流币或高流动性合约区间箱体震荡行情（VIP0 极友好：全程 Post-Only Maker 仅 1.5~2.0 bps 单边费率，吃 20~55 bps 箱体往返波幅）。',
+    avoidWhenZh: '重大宏观事件引发的单边破位暴涨暴跌行情（内置 |Z| > 1.95、BTC 急变与 GBDT 毒流三重破位熔断，绝不死扛逆势单）。',
+    bestFitEn: 'Range-bound oscillating majors where Post-Only Maker fees (1.5~2.0 bps) capture 20~55 bps adaptive ATR swings.',
+    avoidWhenEn: 'Macro directional breakouts (built-in Z-score, BTC jump & GBDT toxic-flow circuit-breaker halts and stops out cleanly).',
+    oneLinerZh: '按 5m 实现波动率动态伸缩网格间距并以 Post-Only 被动挂单低买高卖，趋势破位瞬间熔断撤单止损。',
+    oneLinerEn: 'Dynamic ATR volatility Post-Only Maker range grid with instant trend-breakout circuit-breaker and stop-loss.',
+    prereqZh: '任意单所永续合约账户（推荐 Hyperliquid 1.5bps 或 Binance 2.0bps Maker），建议 2~3x 杠杆。',
+    prereqEn: 'Single Perp account (Hyperliquid 1.5 bps or Binance 2.0 bps Maker recommended) at 2~3x leverage.',
+    latencyTarget: '≤ 25 ms',
+    minCapitalUsd: '$500',
+    recommendedSpreadBps: '5.5 bps',
+  },
+  quant_pair_mean_reversion: {
+    bestFitZh: '大盘横盘震荡、同板块双币（如 OP/ARB、SOL/AVAX、ETH/BTC、UNI/AAVE）因局部资金扰动出现 Z-Score ≥ 2.05 短期价差劈叉的回归窗口。',
+    avoidWhenZh: '配对中某一币种发生独立黑天鹅（大额解锁砸盘、协议被盗）导致历史协整相关性破裂（内置相关性门禁与止损屏障保护）。',
+    bestFitEn: 'Sideways macro regimes where cointegrated sector pairs (OP/ARB, SOL/AVAX, ETH/BTC) diverge past Z-Score ≥ 2.05 and mean-revert.',
+    avoidWhenEn: 'Idiosyncratic single-token black swans breaking historical cointegration (guarded by correlation floor & pair stop-loss).',
+    oneLinerZh: '单所永续账户内按滚动 OLS Beta 配平做多低估币、做空同板块高估币，免疫 BTC 单边插针纯赚协整价差收敛。',
+    oneLinerEn: 'Same-venue Beta-hedged Long undervalued / Short overvalued cointegrated sector Perp pair immune to macro BTC wicks.',
+    prereqZh: '单个永续合约账户同时勾选至少一对同板块币种（如 OP/USDT + ARB/USDT 或 SOL/USDT + AVAX/USDT）。',
+    prereqEn: 'Single Perp account with at least one cointegrated sector pair enabled (e.g. OP/USDT + ARB/USDT).',
+    latencyTarget: '≤ 40 ms',
+    minCapitalUsd: '$800',
+    recommendedSpreadBps: '6.0 bps',
+  },
+  quant_bollinger_limit_fade: {
+    bestFitZh: '震荡洗盘期的假突破插针行情：5m 价格刺穿 ±2.15σ 通道极值且 L2 十档盘口出现厚实被动吸收大单墙（VIP0 省去吃单滑点与高费率）。',
+    avoidWhenZh: '伴随全市场连环爆仓、无买盘承接墙的真实趋势崩盘（内置十档 OBI 吸收墙与毒流跳变校验自动放弃接飞刀）。',
+    bestFitEn: 'Range-bound stop-hunt wicks piercing ±2.15σ bands into deep 10-level L2 passive absorption walls via Post-Only entry.',
+    avoidWhenEn: 'Genuine unabsorbed trend waterfalls (L2 OBI10 wall & toxic-jump filters automatically stand aside).',
+    oneLinerZh: '仅在通道外轨极值叠加十档挂单墙吸收确认时以 Post-Only 被动挂单接针，博取向通道中轨的快速弹性回归。',
+    oneLinerEn: 'Quotes passive Post-Only limit fades at ±2.15σ channel extremes confirmed by 10-level L2 orderbook wall absorption.',
+    prereqZh: '高流动性永续合约账户，开启 L2 Top-20 深度行情以精确识别十档挂单墙。',
+    prereqEn: 'Liquid Perp account with L2 Top-20 depth enabled for 10-level passive wall detection.',
+    latencyTarget: '≤ 20 ms',
+    minCapitalUsd: '$500',
+    recommendedSpreadBps: '6.0 bps',
+  },
+  quant_as_market_maker: {
+    bestFitZh: '低毒流平静横盘震荡市（|OFI| ≤ 0.36、BTC 1m 波幅温和）：高频赚取买卖点差与微观回归，并自动将净持仓偏斜收敛回零。',
+    avoidWhenZh: '非农/CPI 数据发布或主所剧烈单边领涨领跌窗口（策略检测到 OFI/VAMP 毒流超标会毫秒级撤单静默避险）。',
+    bestFitEn: 'Calm, low-toxic-flow oscillating markets (|OFI| ≤ 0.36) capturing bid-ask spread while auto-reverting net inventory to zero.',
+    avoidWhenEn: 'Macro news releases or high-OFI directional sweeps (auto-cancels passive quotes on toxic orderflow).',
+    oneLinerZh: '基于经典 Avellaneda-Stoikov 保留价模型按实时合约库存动态倾斜 Post-Only 报价，低费率吃震荡点差且不囤单边仓位。',
+    oneLinerEn: 'Avellaneda-Stoikov reservation-price passive Post-Only market maker skewing quotes against live inventory.',
+    prereqZh: '东京/同区低延迟节点 + 低 Maker 费率永续账户（Hyperliquid / Binance），建议 2x 杠杆。',
+    prereqEn: 'Low-RTT worker node + low-Maker-fee Perp account (Hyperliquid / Binance) at 2x leverage.',
+    latencyTarget: '≤ 12 ms',
+    minCapitalUsd: '$500',
+    recommendedSpreadBps: '4.5 bps',
+  },
 };
 
 export interface GuideCategoryGroup {
@@ -393,6 +457,17 @@ export const GUIDE_CATEGORY_GROUPS: readonly GuideCategoryGroup[] = [
     ],
   },
   {
+    key: 'ranging',
+    zh: '震荡区间与被动做市',
+    en: 'Ranging & Passive MM',
+    archetypes: [
+      'quant_adaptive_grid',
+      'quant_pair_mean_reversion',
+      'quant_bollinger_limit_fade',
+      'quant_as_market_maker',
+    ],
+  },
+  {
     key: 'quant',
     zh: '量化因子与自进化 AI',
     en: 'Quant Alpha & Auto-ML',
@@ -416,7 +491,7 @@ export interface AlgoMetaItem {
 }
 
 /**
- * 17 大实时机会与排行榜细分算法元数据（与后端 `AlgorithmId::leaderboard_key()` 严格一一对应）。
+ * 21 大实时机会与排行榜细分算法元数据（与后端 `AlgorithmId::leaderboard_key()` 严格一一对应）。
  */
 export const STRATEGY_ALGO_META: Record<string, AlgoMetaItem> = {
   lead_basis_mr: { zh: '领航被动基差做市', en: 'Lead-Lag Maker MR', tag: 'tag-positive', category: 'cat_spread' },
@@ -436,6 +511,10 @@ export const STRATEGY_ALGO_META: Record<string, AlgoMetaItem> = {
   quant_hl_cascade: { zh: '量化-链上强平瀑布反转', en: 'Quant On-Chain OI Cascade', tag: 'tag-warning', category: 'cat_quant' },
   quant_snapback: { zh: '量化-整点费率结算回吐', en: 'Quant Post-Funding Snapback', tag: 'tag-cyan', category: 'cat_quant' },
   quant_ofi: { zh: '量化-CKS多档OFI领航', en: 'Quant CKS Multi-Level OFI', tag: 'tag-positive', category: 'cat_quant' },
+  quant_grid: { zh: '震荡-ATR动态波动率网格', en: 'Quant Adaptive ATR Grid', tag: 'tag-positive', category: 'cat_quant' },
+  quant_pair_mr: { zh: '震荡-同板块协整配对回归', en: 'Quant Cointegrated Pair MR', tag: 'tag-positive', category: 'cat_quant' },
+  quant_bb_fade: { zh: '震荡-通道极值挂单墙接针', en: 'Quant Bollinger Limit Fade', tag: 'tag-cyan', category: 'cat_quant' },
+  quant_as_mm: { zh: '震荡-A-S库存偏斜做市', en: 'Quant A-S Inventory MM', tag: 'tag-cyan', category: 'cat_quant' },
 };
 
 const ALGO_ID_TO_LEADERBOARD_KEY: Record<string, string> = {
@@ -457,10 +536,14 @@ const ALGO_ID_TO_LEADERBOARD_KEY: Record<string, string> = {
   quant_hl_cascade: 'quant_hl_cascade',
   quant_funding_snapback: 'quant_snapback',
   quant_ofi_lead_lag: 'quant_ofi',
+  quant_adaptive_grid: 'quant_grid',
+  quant_pair_mean_reversion: 'quant_pair_mr',
+  quant_bollinger_limit_fade: 'quant_bb_fade',
+  quant_as_market_maker: 'quant_as_mm',
 };
 
 /**
- * 根据机会回报的 `algorithm` 强类型字段（优先）或 `route_key` 前缀归类至 17 大细分算法键。
+ * 根据机会回报的 `algorithm` 强类型字段（优先）或 `route_key` 前缀归类至 21 大细分算法键。
  */
 export function classifyOpportunityAlgoKey(opp: {
   algorithm?: string | null;
@@ -480,6 +563,10 @@ export function classifyOpportunityAlgoKey(opp: {
   if (rk.startsWith('quant_hl_cascade:')) return 'quant_hl_cascade';
   if (rk.startsWith('quant_snapback:')) return 'quant_snapback';
   if (rk.startsWith('quant_ofi:')) return 'quant_ofi';
+  if (rk.startsWith('quant_grid:')) return 'quant_grid';
+  if (rk.startsWith('quant_pair_mr:')) return 'quant_pair_mr';
+  if (rk.startsWith('quant_bb_fade:')) return 'quant_bb_fade';
+  if (rk.startsWith('quant_as_mm:')) return 'quant_as_mm';
   if (rk.startsWith('lead_basis_mr:')) return 'lead_basis_mr';
   if (rk.startsWith('maker_taker:')) return 'maker_taker';
   if (rk.startsWith('perp_spatial:')) return 'perp_spatial';

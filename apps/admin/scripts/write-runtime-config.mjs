@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { writeAssociation } from '../../../ios/write-association.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST = path.join(ROOT, 'dist');
@@ -32,6 +33,7 @@ const rawEnvUrl =
 const controlPlaneOrigin = normalizeApiBaseUrl(rawEnvUrl);
 
 fs.mkdirSync(DIST, { recursive: true });
+writeAssociation(DIST, process.env.ARB_IOS_APP_ID);
 const runtimeConfigJs = `window.__ARB_RUNTIME_CONFIG__ = ${JSON.stringify({
   controlPlaneOrigin,
   service: 'admin-web',
