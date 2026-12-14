@@ -13,6 +13,7 @@ import {
   expandScientificDecimal,
   extractOrderBookTopMetrics,
   extractSpkiAndAuthDataFromAttestation,
+  fmtDateTime,
   fmtNum,
   fmtSignedUsd,
   fmtUptime,
@@ -78,7 +79,6 @@ import { enqueueCoalescedAdminWsFrame, useAdminTelemetryStore } from '../src/sto
 import {
   defaultOptimalLeverageForArchetype,
   evaluateAccountAccessStatus,
-  evaluateAccountPoolRows,
   resolveAccountRegionView,
 } from '../src/utils/adminAccountMath';
 import { computeLocalQrSvgData } from '../src/utils/totpQrSvg';
@@ -447,32 +447,6 @@ describe('Domain Engines: QR, Cash Ledger, Strategy Status & Multi-Frame WS Coal
     expect(ADMIN_PAGE_INDEX.size).toBe(29);
     expect(defaultOptimalLeverageForArchetype('spatial_maker_taker')).toBe(5);
     expect(resolveAccountRegionView({ exchange: 'hyperliquid' }).regionCode).toBe('ap-northeast-1');
-    expect(
-      evaluateAccountAccessStatus({
-        account_id: 'bn-1',
-        exchange: 'binance',
-        enabled: true,
-        has_credentials: true,
-        last_auth_ok: true,
-        last_auth_check_ms: Date.now(),
-      }).label
-    ).toBe('正常');
-    expect(
-      evaluateAccountAccessStatus({ enabled: true, has_credentials: true, last_auth_check_ms: Date.now() }).label
-    ).toBe('待验证');
-    expect(
-      evaluateAccountPoolRows([
-        {
-          account_id: 'bn-1',
-          exchange: 'binance',
-          label: 'BN Main',
-          wallet_equity_usd: 1000,
-          total_allocated_usd: 1500,
-          over_allocation_ratio: 1.5,
-          bound_instance_ids: ['i1', 'i2'],
-        },
-      ])[0].isOverAllocated
-    ).toBe(true);
 
     const [match] = findMenuMatches('回滚');
     expect(match.view).toBe('adm-strategy-records');
@@ -533,6 +507,116 @@ describe('Domain Engines: QR, Cash Ledger, Strategy Status & Multi-Frame WS Coal
       expect(snap?.risk?.circuit_breaker_active).toBe(true);
       expect(snap?.fleet?.online_workers_count).toBe(3);
     });
+  });
+});
+
+/** 用同一份脱敏账户快照核对账户和策略视图。 */
+const testExchangeAccount = {
+  account_id: 'bn-1',
+  label: 'BN',
+  exchange: 'binance',
+  environment: 'mainnet',
+  enabled: true,
+  has_api_key: true,
+  api_key_masked: '****',
+  credential_access: null,
+  withdraw_permission_warning: false,
+  spot_enabled: true,
+  perp_enabled: true,
+  max_leverage: 5,
+  margin_mode: 'cross',
+  spot_maker_bps: 2,
+  spot_taker_bps: 5,
+  perp_maker_bps: 1.5,
+  perp_taker_bps: 4.5,
+  order_rate_limit_per_sec: 10,
+  query_rate_limit_per_sec: 20,
+  ws_user_stream_enabled: true,
+} as const;
+
+describe('交易所账户与密钥', () => {
+  const actions = {
+    apiConfig: { apiOrigin: 'http://127.0.0.1:8080', token: '' },
+    onToast: vi.fn(),
+    onRefresh: vi.fn(),
+    onRequestConfirm: vi.fn(),
+    onOpenCreateAccount: vi.fn(),
+    onOpenEditAccount: vi.fn(),
+  };
+
+  // 账户池快照仅通过账户编号关联交易所，可能早于账户列表到达。
+  const usage = [
+    {
+      account_id: 'bn-1',
+      physical_identity: 'private-marker',
+      duplicate_of_account_ids: ['bn-2'],
+      active_instances: [{
+        instance_id: 's-1',
+        instance_name: '基差策略',
+        target_leverage: '3',
+        claimed_symbols: ['ATOM/USDT', 'ETH/USDT'],
+        pause_new_orders: true,
+      }],
+    },
+    { account_id: 'bn-2', duplicate_of_account_ids: ['bn-1'], active_instances: [] },
+  ];
+
+  it('区分未配置、模拟、未核验和过期核验', () => {
+    const expired = { authenticated: true, checked_at_ms: Date.now() - 360_000 };
+    expect(evaluateAccountAccessStatus({ ...testExchangeAccount, has_api_key: false }).label).toBe('未配置');
+    expect(evaluateAccountAccessStatus({ ...testExchangeAccount, environment: 'local_paper' }).label).toBe('无需验证');
+    expect(evaluateAccountAccessStatus(testExchangeAccount).label).toBe('待验证');
+    expect(evaluateAccountAccessStatus({ ...testExchangeAccount, credential_access: expired }).label).toBe('待复查');
+  });
+
+  it('账户页按编号关联占用信息，切换标签和刷新快照保留核验结果', () => {
+    const checked = { authenticated: true, checked_at_ms: Date.now() };
+    const accounts = [
+      { ...testExchangeAccount, account_id: 'bn-2', label: '备用', credential_access: { ...checked, authenticated: false } },
+      { ...testExchangeAccount, credential_access: checked },
+      { ...testExchangeAccount, account_id: 'bn-3', label: '受限', withdraw_permission_warning: true },
+    ];
+    const { rerender } = render(
+      <I18nProvider>
+        <AccountsPage {...actions} state={{ accounts, account_pool_usage: usage }} />
+      </I18nProvider>
+    );
+    const verifiedRow = screen.getByText('正常').closest('tr');
+    expect(verifiedRow?.textContent).toContain('****');
+    expect(verifiedRow?.textContent).toContain(fmtDateTime(checked.checked_at_ms));
+    expect(screen.getByText('访问异常').closest('tr')?.textContent).toContain('备用');
+    expect(screen.getByText('禁提币违规阻断').closest('tr')?.textContent).toContain('受限');
+    fireEvent.click(screen.getByRole('button', { name: '账户池占用' }));
+    const row = screen.getByText('基差策略').closest('tr');
+    expect(row?.textContent).toContain('BINANCE · bn-1');
+    expect(row?.textContent).toContain('BN');
+    rerender(
+      <I18nProvider>
+        <AccountsPage {...actions} state={{ accounts, account_pool_usage: [] }} />
+      </I18nProvider>
+    );
+    expect(screen.getByText('暂无账户池记录')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '交易所账户 (3)' }));
+    expect(screen.getByText('正常')).toBeTruthy();
+  });
+
+  it('非空账户池先到时仍可查看账户编号、占用策略与重复配置', () => {
+    const { container } = render(
+      <I18nProvider>
+        <AccountsPage {...actions} state={{ account_pool_usage: usage }} />
+      </I18nProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: '账户池占用' }));
+    const [occupied, idle] = container.querySelectorAll('tbody tr');
+    expect(occupied.textContent).toContain('bn-1');
+    expect(occupied.textContent).toContain('基差策略');
+    expect(occupied.textContent).toContain('3x');
+    expect(occupied.textContent).toContain('2 个币对');
+    expect(occupied.textContent).toContain('暂停新单');
+    expect(occupied.textContent).toContain('bn-2');
+    expect(idle.textContent).toContain('暂无占用');
+    expect(container.innerHTML).not.toContain('private-marker');
+    expect(container.textContent).not.toContain('配额健康');
   });
 });
 
@@ -892,8 +976,10 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             exchange: 'binance',
             environment: 'exchange_testnet',
             enabled: true,
-            has_credentials: true,
-            masked_api_key: '****',
+            has_api_key: true,
+            api_key_masked: '****',
+            credential_access: null,
+            withdraw_permission_warning: false,
             spot_enabled: true,
             perp_enabled: true,
             max_leverage: 5,
@@ -1199,28 +1285,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       {
         timestamp_ms: 1_000,
         stats: { execution_mode: 'paper', config_version: 2, trades_filled: 5 },
-        accounts: [
-          {
-            account_id: 'bn-1',
-            label: 'BN',
-            exchange: 'binance',
-            environment: 'mainnet',
-            enabled: true,
-            has_credentials: true,
-            masked_api_key: '****',
-            spot_enabled: true,
-            perp_enabled: true,
-            max_leverage: 5,
-            margin_mode: 'cross',
-            spot_maker_bps: 2,
-            spot_taker_bps: 5,
-            perp_maker_bps: 1.5,
-            perp_taker_bps: 4.5,
-            order_rate_limit_per_sec: 10,
-            query_rate_limit_per_sec: 20,
-            ws_user_stream_enabled: true,
-          },
-        ],
+        accounts: [testExchangeAccount],
       },
       { requestWsSeq, requestStartedAtMs }
     );
@@ -1815,7 +1880,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     const { container: dtoEl, unmount: uDto } = render(
       <I18nProvider>
         <WizardPage
-          state={{ accounts: [{ account_id: 'bn-1', label: 'BN', exchange: 'binance', environment: 'mainnet', enabled: true, has_credentials: true, masked_api_key: '****', spot_enabled: true, perp_enabled: true, max_leverage: 5, margin_mode: 'cross', spot_maker_bps: 2, spot_taker_bps: 5, perp_maker_bps: 1.5, perp_taker_bps: 4.5, order_rate_limit_per_sec: 10, query_rate_limit_per_sec: 20, ws_user_stream_enabled: true }] }}
+          state={{ accounts: [testExchangeAccount] }}
           apiConfig={apiCfg}
           onToast={pushToast}
           onRefresh={() => {}}

@@ -1,9 +1,8 @@
 /**
- * 管理端专属策略默认杠杆推荐、账户池配额超配核算与交易所账户区域/密钥核验状态推导辅助函数。
+ * 管理端专属策略默认杠杆推荐、交易所账户区域/密钥核验状态推导辅助函数。
  */
 
-import { parseStrictFiniteNumber } from '@arb/web-core';
-import type { AccountPoolUsageView, ExchangeAccount } from '../types/domain';
+import type { ExchangeAccount } from '../types/domain';
 
 export type AccountToneLevel = 'positive' | 'warning' | 'negative' | 'cyan' | 'muted';
 
@@ -64,58 +63,30 @@ export function resolveAccountRegionView(acc: Partial<ExchangeAccount>): {
 
 const ACCESS_FRESH_WINDOW_MS = 300_000;
 
-/**
- * 评估交易所账户的真实 API 鉴权核验状态。
- */
+/** 按最近一次密钥核验结果展示访问状态，未核验与核验失败分开提示。 */
 export function evaluateAccountAccessStatus(
-  acc: Partial<ExchangeAccount>,
+  acc: Pick<ExchangeAccount, 'enabled' | 'environment' | 'has_api_key' | 'credential_access'>,
   isEn = false
-): { tone: AccountToneLevel; label: string; checkedNote: string } {
+): { tone: AccountToneLevel; label: string } {
   const tr = (zh: string, en: string) => (isEn ? en : zh);
-  if (acc.enabled === false) {
-    return { tone: 'muted', label: tr('账户停用', 'Disabled'), checkedNote: '' };
+  if (!acc.enabled) {
+    return { tone: 'muted', label: tr('账户停用', 'Disabled') };
   }
-  if (!acc.has_credentials && !acc.masked_api_key) {
-    return { tone: 'muted', label: tr('未配置', 'Not Configured'), checkedNote: '' };
+  if (acc.environment === 'local_paper') {
+    return { tone: 'muted', label: tr('无需验证', 'Not Required') };
   }
-  // 部分账户快照只带检查时间，等待明确的鉴权结果后再展示成功。
-  if (!acc.last_auth_check_ms || acc.last_auth_ok == null) {
-    return { tone: 'warning', label: tr('待验证', 'Unverified'), checkedNote: '' };
+  const access = acc.credential_access;
+  if (!access && !acc.has_api_key) {
+    return { tone: 'muted', label: tr('未配置', 'Not Configured') };
   }
-  if (acc.last_auth_ok === false) {
-    return {
-      tone: 'negative',
-      label: tr('访问异常', 'Auth Failed'),
-      checkedNote: acc.last_auth_message || '',
-    };
+  if (!access?.checked_at_ms || access.authenticated == null) {
+    return { tone: 'warning', label: tr('待验证', 'Unverified') };
   }
-  if (Date.now() - acc.last_auth_check_ms > ACCESS_FRESH_WINDOW_MS) {
-    return { tone: 'warning', label: tr('待复查', 'Recheck Due'), checkedNote: '' };
+  if (!access.authenticated) {
+    return { tone: 'negative', label: tr('访问异常', 'Auth Failed') };
   }
-  return {
-    tone: 'positive',
-    label: tr('正常', 'Verified'),
-    checkedNote: acc.last_auth_message || '',
-  };
-}
-
-export interface EvaluatedAccountPoolRow extends AccountPoolUsageView {
-  isOverAllocated: boolean;
-}
-
-/**
- * 评估同账户池多策略分配资金与真实钱包权益的超配比率。
- */
-export function evaluateAccountPoolRows(
-  rows: readonly AccountPoolUsageView[]
-): EvaluatedAccountPoolRow[] {
-  return rows.map((r) => {
-    const ratio = parseStrictFiniteNumber(r.over_allocation_ratio) ?? 0;
-    const allocated = parseStrictFiniteNumber(r.total_allocated_usd) ?? 0;
-    const equity = parseStrictFiniteNumber(r.wallet_equity_usd) ?? 0;
-    return {
-      ...r,
-      isOverAllocated: ratio > 1.05 || (equity > 0 && allocated > equity * 1.05),
-    };
-  });
+  if (Date.now() - access.checked_at_ms > ACCESS_FRESH_WINDOW_MS) {
+    return { tone: 'warning', label: tr('待复查', 'Recheck Due') };
+  }
+  return { tone: 'positive', label: tr('正常', 'Verified') };
 }

@@ -158,8 +158,10 @@ export interface ExchangeAccount {
   exchange: ExchangeId;
   environment: ExchangeEnvironment;
   enabled: boolean;
-  has_credentials: boolean;
-  masked_api_key: string;
+  has_api_key: boolean;
+  api_key_masked: string;
+  credential_access: { authenticated: boolean; checked_at_ms: number } | null;
+  withdraw_permission_warning: boolean;
   spot_enabled: boolean;
   perp_enabled: boolean;
   max_leverage: number;
@@ -171,10 +173,6 @@ export interface ExchangeAccount {
   order_rate_limit_per_sec: number;
   query_rate_limit_per_sec: number;
   ws_user_stream_enabled: boolean;
-  withdraw_enabled_warning?: boolean;
-  last_auth_check_ms?: number | null;
-  last_auth_ok?: boolean | null;
-  last_auth_message?: string | null;
   clock_offset_ms?: number | null;
   version?: number;
 }
@@ -263,16 +261,17 @@ export interface VenueCatalogSyncStatus {
   last_error?: string | null;
 }
 
+/** 账户池快照只提供占用关系，账户名和交易所通过 account_id 查询。 */
 export interface AccountPoolUsageView {
   account_id: string;
-  exchange: ExchangeId;
-  label: string;
-  wallet_equity_usd: string | number;
-  total_allocated_usd: string | number;
-  over_allocation_ratio: string | number;
-  bound_instance_ids: string[];
-  active_perp_owner_id?: string | null;
-  active_perp_leverage?: string | number | null;
+  duplicate_of_account_ids: string[];
+  active_instances: Array<{
+    instance_id: string;
+    instance_name: string;
+    target_leverage: string | number;
+    claimed_symbols: string[];
+    pause_new_orders: boolean;
+  }>;
 }
 
 export interface StrategyPoolConflictView {

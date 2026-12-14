@@ -4,12 +4,12 @@
  */
 
 import React, { useState } from 'react';
-import { fmtDateTime, fmtNum, useI18n } from '@arb/web-core';
+import { fmtDateTime, useI18n } from '@arb/web-core';
 import { buildUpdateExchangesPayload, fetchAdminConfigBundle } from '../../api/configApi';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
-import type { DashboardStatePayload, ExchangeAccount } from '../../types/domain';
-import { evaluateAccountAccessStatus, evaluateAccountPoolRows } from '../../utils/adminAccountMath';
+import type { AccountPoolUsageView, DashboardStatePayload, ExchangeAccount } from '../../types/domain';
+import { evaluateAccountAccessStatus } from '../../utils/adminAccountMath';
 
 export interface AccountsPageProps {
   state: DashboardStatePayload | null;
@@ -27,50 +27,123 @@ function AccessCell({ account }: { account: ExchangeAccount }) {
   const access = evaluateAccountAccessStatus(account, isEn);
   return (
     <td>
-      {account.withdraw_enabled_warning ? (
+      {account.withdraw_permission_warning ? (
         <span className="tag tag-negative">{t('禁提币违规阻断', 'Withdraw Key Blocked')}</span>
       ) : (
         <span className={`tag tag-${access.tone}`}>{access.label}</span>
       )}
-      {account.last_auth_check_ms != null && (
-        <div className="muted mono">{fmtDateTime(account.last_auth_check_ms)}</div>
+      {account.credential_access?.checked_at_ms != null && (
+        <div className="muted mono">{fmtDateTime(account.credential_access.checked_at_ms)}</div>
       )}
     </td>
   );
 }
 
-export default function AccountsPage({
-  state,
-  apiConfig,
-  onToast,
-  onRefresh,
-  onRequestConfirm,
-  onOpenCreateAccount,
-  onOpenEditAccount,
-}: AccountsPageProps): React.ReactElement {
+/** 按账户编号匹配独立推送的占用快照，账户列表尚未到达时仍可核对策略。 */
+function AccountPoolTable({ accounts, usage }: {
+  accounts: readonly ExchangeAccount[];
+  usage?: readonly AccountPoolUsageView[];
+}) {
+  const { t } = useI18n();
+  const byId = new Map(accounts.map((account) => [account.account_id, account]));
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>{t('账户 / 交易所', 'Account / Exchange')}</th>
+          <th>{t('占用策略', 'Assigned Strategies')}</th>
+          <th>{t('重复配置的账户 ID', 'Duplicate Account IDs')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {usage?.map((row) => {
+          const account = byId.get(row.account_id);
+          return (
+            <tr key={row.account_id}>
+              <td>
+                <strong>{account?.label || row.account_id}</strong>
+                {account && <div className="muted mono">{account.exchange.toUpperCase()} · {row.account_id}</div>}
+              </td>
+              <td>
+                {row.active_instances.length === 0 && <span className="muted">{t('暂无占用', 'Unassigned')}</span>}
+                {row.active_instances.map((strategy) => (
+                  <div key={strategy.instance_id}>
+                    <strong>{strategy.instance_name || strategy.instance_id}</strong>{' '}
+                    <span className="muted" title={strategy.claimed_symbols.join(', ')}>
+                      {strategy.target_leverage}x · {strategy.claimed_symbols.length} {t('个币对', 'pairs')}
+                    </span>{' '}
+                    {strategy.pause_new_orders && <span className="tag tag-warning">{t('暂停新单', 'New orders paused')}</span>}
+                  </div>
+                ))}
+              </td>
+              <td className="mono">{row.duplicate_of_account_ids.join(', ') || '—'}</td>
+            </tr>
+          );
+        })}
+        {!usage?.length && (
+          <tr>
+            <td colSpan={3} className="muted">
+              {usage ? t('暂无账户池记录', 'No account pool records') : t('等待账户池数据', 'Waiting for account pool data')}
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+/** 显示交易所账户快照和对应账户的操作入口。 */
+function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
+  account: ExchangeAccount;
+  busy: boolean;
+  onDiagnose: (account: ExchangeAccount) => void;
+  onEdit: (account: ExchangeAccount) => void;
+  onRemove: (account: ExchangeAccount) => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <tr>
+      <td>
+        <strong>{account.label}</strong>
+        <div className="mono muted" style={{ fontSize: 'var(--text-caption-1)' }}>
+          {account.account_id} · v{account.version ?? 1}
+        </div>
+      </td>
+      <AccessCell account={account} />
+      <td>
+        <span className="tag tag-cyan mono">{account.exchange.toUpperCase()}</span>{' '}
+        <span className="tag">{account.environment}</span>
+      </td>
+      <td>
+        <span className="mono">{account.api_key_masked || '—'}</span>
+        {account.clock_offset_ms != null && (
+          <div className="muted">{t('时钟偏移', 'Clock drift')} {account.clock_offset_ms} ms</div>
+        )}
+      </td>
+      <td className="mono">
+        M:{account.perp_maker_bps} / T:{account.perp_taker_bps} bps
+      </td>
+      <td>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button type="button" className="btn btn-xs btn-tinted" disabled={busy} onClick={() => onDiagnose(account)}>
+            {t('诊断', 'Diagnose')}
+          </button>
+          <button type="button" className="btn btn-xs" onClick={() => onEdit(account)}>
+            {t('编辑', 'Edit')}
+          </button>
+          <button type="button" className="btn btn-xs btn-danger" onClick={() => onRemove(account)}>
+            {t('删除', 'Delete')}
+          </button>
+        </div>
+      </td>
+    </tr>
+  );
+}
+
+/** 账户列表的诊断与删除操作完成后刷新账户快照。 */
+function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: AccountsPageProps) {
   const { t } = useI18n();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const accounts = state?.accounts ?? [];
-  const poolRows = evaluateAccountPoolRows(state?.account_pool_usage ?? []);
-  const feedMode = state?.stats?.feed_mode;
-
-  const switchFeedMode = async (mode: 'simulated' | 'hybrid_auto' | 'live') => {
-    try {
-      const bundle = await fetchAdminConfigBundle(apiConfig);
-      const payload = buildUpdateExchangesPayload(bundle.config, {
-        feed_mode: mode,
-        fallbackExecutionMode: state?.stats?.execution_mode,
-      });
-      await adminApiFetch(apiConfig, '/api/admin/config/exchanges', {
-        method: 'PUT',
-        body: JSON.stringify(payload),
-      });
-      onToast(t(`行情数据源已切换至 ${mode}`, `Feed mode switched to ${mode}`));
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), true);
-    }
-  };
 
   const runDiagnostics = async (acc: ExchangeAccount) => {
     setBusyId(acc.account_id);
@@ -101,19 +174,6 @@ export default function AccountsPage({
     }
   };
 
-  const syncLedger = async () => {
-    try {
-      await adminApiFetch(apiConfig, '/api/admin/exchange-ledger/sync', {
-        method: 'POST',
-        body: '{}',
-      });
-      onToast(t('已触发六所真实余额、委托与永续实仓全量对账同步', 'Live exchange ledger sync triggered'));
-      onRefresh();
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), true);
-    }
-  };
-
   const removeAccount = async (acc: ExchangeAccount) => {
     const ok = await onRequestConfirm({
       title: t(`确认删除交易所账户 ${acc.label}`, `Delete Account ${acc.label}`),
@@ -139,13 +199,156 @@ export default function AccountsPage({
     }
   };
 
+  return { busyId, runDiagnostics, removeAccount };
+}
+
+/** 账户数据尚未到达时展示等待状态，空列表才提示绑定。 */
+function AccountTable({ accounts, actions, onOpenEditAccount }: {
+  accounts?: readonly ExchangeAccount[];
+  actions: ReturnType<typeof useAccountActions>;
+  onOpenEditAccount: AccountsPageProps['onOpenEditAccount'];
+}) {
+  const { t } = useI18n();
+  const { busyId, runDiagnostics, removeAccount } = actions;
+  return (
+    <table>
+      <thead>
+        <tr>
+          <th>{t('账户 ID / 别名', 'Account / Label')}</th>
+          <th>{t('密钥访问 / 检查时间', 'Key Access / Last Check')}</th>
+          <th>{t('交易所 / 环境', 'Exchange / Env')}</th>
+          <th>{t('脱敏凭据 / 时钟偏移', 'Masked Key / Clock Drift')}</th>
+          <th>{t('合约费率', 'Perp Fees')}</th>
+          <th>{t('操作', 'Actions')}</th>
+        </tr>
+      </thead>
+      <tbody>
+        {accounts?.length ? (
+          accounts.map((account) => (
+            <AccountRow
+              key={account.account_id}
+              account={account}
+              busy={busyId === account.account_id}
+              onDiagnose={runDiagnostics}
+              onEdit={onOpenEditAccount}
+              onRemove={removeAccount}
+            />
+          ))
+        ) : (
+          <tr>
+            <td colSpan={6} className="muted">
+              {accounts
+                ? t('尚未绑定任何交易所 API 账户，点击右上角绑定', 'No exchange accounts configured yet')
+                : t('等待账户数据', 'Waiting for accounts')}
+            </td>
+          </tr>
+        )}
+      </tbody>
+    </table>
+  );
+}
+
+/** 选择行情来源，保存后刷新当前配置。 */
+function MarketFeed({ state, apiConfig, onToast, onRefresh }: AccountsPageProps) {
+  const { t } = useI18n();
+  const feedMode = state?.stats?.feed_mode;
+
+  const switchFeedMode = async (mode: 'simulated' | 'hybrid_auto' | 'live') => {
+    try {
+      const bundle = await fetchAdminConfigBundle(apiConfig);
+      const payload = buildUpdateExchangesPayload(bundle.config, {
+        feed_mode: mode,
+        fallbackExecutionMode: state?.stats?.execution_mode,
+      });
+      await adminApiFetch(apiConfig, '/api/admin/config/exchanges', {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      });
+      onToast(t(`行情数据源已切换至 ${mode}`, `Feed mode switched to ${mode}`));
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  return (
+    <div className="panel">
+      <div className="panel-header">
+        <div>
+          <h3 className="panel-title">{t('行情数据源', 'Market Data Feed')}</h3>
+          <div className="muted" style={{ fontSize: 'var(--text-caption-1)' }}>
+            {t(
+              '混合自愈模式优先直连六所主网实时 WebSocket，遇断连自动热重连',
+              'Hybrid Auto connects to live 6-exchange public WebSockets with automatic failover'
+            )}
+          </div>
+        </div>
+        <div className="segmented">
+          {(
+            [
+              ['live', t('纯主网 WS (Live)', 'Live WS Only')],
+              ['hybrid_auto', t('主网优先自愈 (Hybrid)', 'Hybrid Auto')],
+              ['simulated', t('离线仿真沙盒 (Sim)', 'Simulated')],
+            ] as const
+          ).map(([m, labelTxt]) => (
+            <button
+              key={m}
+              type="button"
+              className={`seg-btn ${feedMode === m ? 'is-active' : ''}`}
+              onClick={() => switchFeedMode(m)}
+            >
+              {labelTxt}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** 账户核验与策略占用分表展示，切换时共用当前快照。 */
+export default function AccountsPage(props: AccountsPageProps): React.ReactElement {
+  const { state, apiConfig, onToast, onRefresh, onOpenCreateAccount, onOpenEditAccount } = props;
+  const { t } = useI18n();
+  const [showPool, setShowPool] = useState(false);
+  const actions = useAccountActions(props);
+  const accounts = state?.accounts ?? [];
+
+  const syncLedger = async () => {
+    try {
+      await adminApiFetch(apiConfig, '/api/admin/exchange-ledger/sync', {
+        method: 'POST',
+        body: '{}',
+      });
+      onToast(t('已触发六所真实余额、委托与永续实仓全量对账同步', 'Live exchange ledger sync triggered'));
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
   return (
     <section id="view-adm-accounts" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">
-            {t('交易所账户', 'Exchange Accounts')} ({accounts.length})
-          </h3>
+          <div className="segmented" role="group" aria-label={t('账户视图', 'Account view')}>
+            <button
+              type="button"
+              className={`seg-btn ${showPool ? '' : 'is-active'}`}
+              aria-pressed={!showPool}
+              onClick={() => setShowPool(false)}
+            >
+              {t('交易所账户', 'Exchange Accounts')} {state?.accounts && `(${accounts.length})`}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${showPool ? 'is-active' : ''}`}
+              aria-pressed={showPool}
+              onClick={() => setShowPool(true)}
+            >
+              {t('账户池占用', 'Account Pool')}
+            </button>
+          </div>
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-xs" onClick={syncLedger}>
               {t('立即同步实仓账本', 'Sync Live Ledger')}
@@ -157,149 +360,14 @@ export default function AccountsPage({
         </div>
 
         <div className="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>{t('账户 ID / 别名', 'Account / Label')}</th>
-                <th>{t('密钥访问 / 检查时间', 'Key Access / Last Check')}</th>
-                <th>{t('交易所 / 环境', 'Exchange / Env')}</th>
-                <th>{t('脱敏凭据 / 时钟偏移', 'Masked Key / Clock Drift')}</th>
-                <th>{t('合约费率 / 杠杆', 'Perp Fee / Lev')}</th>
-                <th>{t('操作', 'Actions')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {accounts.length > 0 ? (
-                accounts.map((acc) => (
-                  <tr key={acc.account_id}>
-                    <td>
-                      <strong>{acc.label}</strong>
-                      <div className="mono muted" style={{ fontSize: 'var(--text-caption-1)' }}>
-                        {acc.account_id} · v{acc.version ?? 1}
-                      </div>
-                    </td>
-                    <AccessCell account={acc} />
-                    <td>
-                      <span className="tag tag-cyan mono">{acc.exchange.toUpperCase()}</span>{' '}
-                      <span className="tag">{acc.environment}</span>
-                    </td>
-                    <td>
-                      <span className="mono">{acc.masked_api_key || '—'}</span>
-                      {acc.clock_offset_ms != null && (
-                        <div className="muted">{t('时钟偏移', 'Clock drift')} {acc.clock_offset_ms} ms</div>
-                      )}
-                    </td>
-                    <td className="mono">
-                      M:{acc.perp_maker_bps} / T:{acc.perp_taker_bps} bps · {acc.max_leverage}x
-                    </td>
-                    <td>
-                      <div style={{ display: 'flex', gap: 6 }}>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-tinted"
-                          disabled={busyId === acc.account_id}
-                          onClick={() => runDiagnostics(acc)}
-                        >
-                          {t('诊断', 'Diagnose')}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-xs"
-                          onClick={() => onOpenEditAccount(acc)}
-                        >
-                          {t('编辑', 'Edit')}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-danger"
-                          onClick={() => removeAccount(acc)}
-                        >
-                          {t('删除', 'Delete')}
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              ) : (
-                <tr>
-                  <td colSpan={6} className="muted">
-                    {t('尚未绑定任何交易所 API 账户，点击右上角绑定', 'No exchange accounts configured yet')}
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
+          {showPool ? (
+            <AccountPoolTable accounts={accounts} usage={state?.account_pool_usage} />
+          ) : (
+            <AccountTable accounts={state?.accounts} actions={actions} onOpenEditAccount={onOpenEditAccount} />
+          )}
         </div>
       </div>
-
-      {poolRows.length > 0 ? (
-        <div className="panel">
-          <div className="panel-header">
-            <h3 className="panel-title">{t('同账户池多策略资金配额占用率核对', 'Shared Account Pool Capital Allocation Check')}</h3>
-          </div>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('账户', 'Account')}</th>
-                  <th>{t('真实钱包权益', 'Wallet Equity')}</th>
-                  <th>{t('策略分配总额', 'Total Allocated')}</th>
-                  <th>{t('超额分配预警', 'Allocation Status')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {poolRows.map((row) => (
-                  <tr key={row.account_id}>
-                    <td>
-                      <strong>{row.label}</strong> ({row.exchange.toUpperCase()})
-                    </td>
-                    <td className="mono">${fmtNum(row.wallet_equity_usd, 2)}</td>
-                    <td className="mono">${fmtNum(row.total_allocated_usd, 2)}</td>
-                    <td>
-                      <span className={`tag ${row.isOverAllocated ? 'tag-warning' : 'tag-positive'}`}>
-                        {row.isOverAllocated
-                          ? t(`超配 ${fmtNum(row.over_allocation_ratio, 2)}x`, `Over-allocated ${fmtNum(row.over_allocation_ratio, 2)}x`)
-                          : t('配额健康', 'Within Equity')}
-                      </span>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null}
-      <div className="panel">
-        <div className="panel-header">
-          <div>
-            <h3 className="panel-title">{t('行情数据源', 'Market Data Feed')}</h3>
-            <div className="muted" style={{ fontSize: 'var(--text-caption-1)' }}>
-              {t(
-                '混合自愈模式优先直连六所主网实时 WebSocket，遇断连自动热重连',
-                'Hybrid Auto connects to live 6-exchange public WebSockets with automatic failover'
-              )}
-            </div>
-          </div>
-          <div className="segmented">
-            {(
-              [
-                ['live', t('纯主网 WS (Live)', 'Live WS Only')],
-                ['hybrid_auto', t('主网优先自愈 (Hybrid)', 'Hybrid Auto')],
-                ['simulated', t('离线仿真沙盒 (Sim)', 'Simulated')],
-              ] as const
-            ).map(([m, labelTxt]) => (
-              <button
-                key={m}
-                type="button"
-                className={`seg-btn ${feedMode === m ? 'is-active' : ''}`}
-                onClick={() => switchFeedMode(m)}
-              >
-                {labelTxt}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
+      <MarketFeed {...props} />
     </section>
   );
 }
