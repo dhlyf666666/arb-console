@@ -1,0 +1,827 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  ALL_STRATEGY_ARCHETYPES,
+  computeRealizedCashLedger,
+  groupStrategyRecords,
+  hedgeTotals,
+  I18nProvider,
+  liquidationDistance,
+  matchesRecord,
+  netBaseQuantity,
+  reconcileLivePositions,
+  resolveStrategyStatusPresentation,
+  STRATEGY_ALGO_META,
+  STRATEGY_DEPLOY_SPECS,
+} from '@arb/web-core';
+import { App } from '../src/App';
+import {
+  buildDeskWsSubscribeFrame,
+  DESK_WS_FRAME_STALE_TIMEOUT_MS,
+  ingestDeskWsRawMessage,
+  mergeIncomingDeskWsFrame,
+} from '../src/api/deskWsClient';
+import { DeskAuthGate } from '../src/components/DeskAuthGate';
+import { DeskVirtualTable } from '../src/components/DeskVirtualTableBody';
+import {
+  computeDefaultDeskApiOrigin,
+  DESK_SESSION_STORAGE_KEY,
+  validateDeskApiOriginInput,
+} from '../src/config/deskApiOrigin';
+import {
+  DESK_MENU_GROUPS,
+  DESK_PAGE_INDEX,
+  findDeskMenuMatches,
+} from '../src/config/deskNavigation';
+import OverviewPage from '../src/pages/overview/OverviewPage';
+import LiveMonitorPage from '../src/pages/overview/LiveMonitorPage';
+import StrategyRecordsPage from '../src/pages/overview/StrategyRecordsPage';
+import WaterfallPage from '../src/pages/overview/WaterfallPage';
+import DerivativesRiskPage from '../src/pages/portfolio/DerivativesRiskPage';
+import ExchangeLedgerPage from '../src/pages/portfolio/ExchangeLedgerPage';
+import DecayPage from '../src/pages/signals/DecayPage';
+import { evaluateDeskShieldStatus } from '../src/pages/system/ShieldsPage';
+import { enqueueCoalescedDeskWsFrame, useDeskTelemetryStore } from '../src/store/deskTelemetryStore';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+function collectSourceFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      out.push(...collectSourceFiles(full));
+    } else if (/\.(ts|tsx|css|html)$/.test(entry.name)) {
+      out.push(full);
+    }
+  }
+  return out;
+}
+
+afterEach(() => {
+  cleanup();
+  localStorage.clear();
+  sessionStorage.clear();
+  delete window.__ARB_DESK_RUNTIME_CONFIG__;
+  useDeskTelemetryStore.getState().resetTelemetry();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe('Observation Desk Strict Read-Only Physical Isolation', () => {
+  const allFiles = [
+    path.join(ROOT, 'index.html'),
+    ...collectSourceFiles(path.join(ROOT, 'src')),
+    ...collectSourceFiles(path.resolve(ROOT, '../../packages/web-core/src')),
+  ];
+  const combinedSource = allFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
+
+  it('contains ZERO admin views, ZERO admin modals, ZERO mutation handlers, ZERO /api/admin calls, and ZERO URL ?desk_api= hijack', () => {
+    for (const forbidden of [
+      'view-adm-',
+      'modal-rule',
+      'modal-account',
+      'modal-instance',
+      'modal-user',
+      'rbac-role-select',
+      'X-Simulated-Role',
+      'portal-switcher',
+      'switchPortal',
+      'injectScenario',
+      'closePosition',
+      'sweepDust',
+      'ackAllAlerts',
+      'togglePause',
+      'tripCircuitBreaker',
+      '/api/admin',
+      "searchParams.get('desk_api')",
+      'latestRawFrame',
+    ]) {
+      expect(combinedSource).not.toContain(forbidden);
+    }
+
+    expect(combinedSource).toContain('/api/desk/auth/login');
+    expect(combinedSource).toContain('/api/desk/auth/ws-ticket');
+    expect(combinedSource).toContain('/api/desk/strategy-records');
+    expect(combinedSource).toContain('/api/desk/export/executions.csv');
+    expect(fs.existsSync(path.join(ROOT, 'desk.js'))).toBe(false);
+    expect(fs.existsSync(path.join(ROOT, 'strategy-records.js'))).toBe(false);
+  });
+
+  it('ignores ?desk_api= query parameter and strictly validates Desk API origin URLs', () => {
+    const origUrl = window.location.href;
+    window.history.replaceState({}, '', '/?desk_api=https://evil-phishing.example.com');
+    const origin = computeDefaultDeskApiOrigin();
+    expect(origin).not.toContain('evil-phishing');
+    window.history.replaceState({}, '', origUrl);
+
+    expect(validateDeskApiOriginInput('https://desk-api.example.com').ok).toBe(true);
+    expect(validateDeskApiOriginInput('127.0.0.1:8081')).toEqual({
+      ok: true,
+      origin: 'http://127.0.0.1:8081',
+    });
+    expect(validateDeskApiOriginInput('javascript:alert(1)').ok).toBe(false);
+    expect(validateDeskApiOriginInput('https://user:secret@desk-api.example.com').ok).toBe(false);
+    expect(validateDeskApiOriginInput('https://desk-api.example.com/custom/path').ok).toBe(false);
+
+    window.__ARB_DESK_RUNTIME_CONFIG__ = { deskApiOrigin: 'https://desk-gw.arbitrageos.com' };
+    expect(computeDefaultDeskApiOrigin()).toBe('https://desk-gw.arbitrageos.com');
+    const writeScript = fs.readFileSync(path.join(ROOT, 'scripts/write-runtime-config.mjs'), 'utf8');
+    expect(writeScript).toContain('__ARB_DESK_RUNTIME_CONFIG__');
+    expect(writeScript).toContain('deskApiOrigin');
+
+    const vercelJson = fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8');
+    expect(vercelJson).not.toContain('connect-src \'self\' https: wss:');
+    expect(vercelJson).toContain('Strict-Transport-Security');
+  });
+});
+
+describe('观察端看板与归因列表', () => {
+  it('按维度排列重复名称，切换筛选时保留正负号和未同步金额', () => {
+    const waterfall = {
+      by_strategy: { A: '-0.1', B: '2' },
+      by_symbol: { 'BTC/USDT': '0' },
+      by_exchange: { A: 'bad-value' },
+    };
+    const { container } = render(
+      <I18nProvider><WaterfallPage state={{ waterfall }} /></I18nProvider>
+    );
+    const amounts = () => Array.from(container.querySelectorAll('tbody td:last-child'), cell => cell.textContent);
+    expect(amounts()).toEqual(['+$2.0000', '−$0.1000', '$0.0000', '—']);
+    fireEvent.click(screen.getByRole('button', { name: '按币对' }));
+    expect(amounts()).toEqual(['$0.0000']);
+    fireEvent.click(screen.getByRole('button', { name: '按交易所' }));
+    expect(amounts()).toEqual(['—']);
+    fireEvent.click(screen.getByRole('button', { name: '全部维度' }));
+    expect(amounts()).toHaveLength(4);
+  });
+
+  it('持仓为默认视图，搜索跨越分页且自动回到第一页', () => {
+    const strategies = Array.from({ length: 40 }, (_, index) => ({
+      name: '策略 ' + index,
+      instance_id: 'strategy-' + index,
+      enabled: true,
+      assigned_node_id: index % 2 ? 'Tokyo' : 'Singapore',
+    }));
+    const inspect = vi.fn();
+    const { container } = render(
+      <I18nProvider>
+        <LiveMonitorPage state={{ live_strategies: strategies }} onOpenStrategyDetail={inspect} />
+      </I18nProvider>
+    );
+    expect(screen.getByRole('tab', { selected: true }).textContent).toContain('对冲持仓');
+    expect(container.querySelector('[data-strategy]')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: /策略监控/ }));
+    expect(container.querySelectorAll('[data-strategy]')).toHaveLength(8);
+    fireEvent.click(screen.getByText('下一页'));
+    expect(container.querySelector('[data-strategy]')?.getAttribute('data-strategy')).toBe('strategy-8');
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'tokyo' } });
+    expect(container.querySelector('[data-strategy]')?.getAttribute('data-strategy')).toBe('strategy-1');
+    fireEvent.change(search, { target: { value: 'strategy-39' } });
+    fireEvent.click(screen.getByText('查看只读详情'));
+    expect(inspect).toHaveBeenCalledWith('strategy-39');
+    fireEvent.change(search, { target: { value: '无匹配' } });
+    expect(container.querySelector('[data-strategy]')).toBeNull();
+  });
+});
+
+describe('Observation Desk Read-Only Domain, Navigation & Multi-Frame WS Coalescing', () => {
+  it('covers 5 groups, 17 read-only views, 18 strategy specs, 17 algorithms & search shortcuts', () => {
+    expect(DESK_MENU_GROUPS).toHaveLength(5);
+    expect(DESK_PAGE_INDEX.size).toBe(17);
+    expect(ALL_STRATEGY_ARCHETYPES).toHaveLength(18);
+    expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(17);
+
+    for (const arch of ALL_STRATEGY_ARCHETYPES) {
+      expect(STRATEGY_DEPLOY_SPECS[arch].bestFitZh.length).toBeGreaterThan(5);
+      expect(STRATEGY_DEPLOY_SPECS[arch].avoidWhenZh.length).toBeGreaterThan(5);
+    }
+
+    const shortcuts: Array<[string, string, string]> = [
+      ['回滚', 'desk-strategy-records', 'executions'],
+      ['交易所订单', 'desk-exchange-ledger', 'orders'],
+      ['  Rollback  ', 'desk-strategy-records', 'executions'],
+      ['拒单', 'desk-shields', 'rejects'],
+      ['告警', 'desk-shields', 'alerts'],
+      ['脱锚', 'desk-shields', 'status'],
+      ['衰减', 'desk-decay', ''],
+    ];
+    for (const [term, view, tab] of shortcuts) {
+      const [first] = findDeskMenuMatches(term);
+      expect(first.view).toBe(view);
+      expect(first.tab).toBe(tab);
+    }
+  });
+
+  it('guards unsynced risk status against false healthy/depeg reports and verifies dual-leg math', () => {
+    const unsynced = evaluateDeskShieldStatus(undefined);
+    expect(unsynced.synced).toBe(false);
+    expect(unsynced.pegLabel).toBe('待同步');
+
+    const depegged = evaluateDeskShieldStatus({
+      stablecoin_peg_healthy: false,
+      isolated_venues: ['okx'],
+    });
+    expect(depegged.synced).toBe(true);
+    expect(depegged.pegLabel).toBe('脱锚告警');
+    expect(depegged.isolatedVenues).toEqual(['OKX']);
+
+    expect(netBaseQuantity('410.00000000000000001', '410')).toBe('+0.00000000000000001');
+    expect(netBaseQuantity('1.5e-10', '0.5e-10')).toBe('+0.0000000001');
+    expect(liquidationDistance({ direction: 'SHORT', mark_price: '100', liquidation_price: '112' })).toBe(12);
+
+    const cash = computeRealizedCashLedger({
+      realized_pnl: {
+        start_ms: 1700000000000,
+        through_ms: 1701000000000,
+        venues: ['binance', 'hyperliquid'],
+        trading_usd: '-0.3000',
+        funding_usd: '-0.0123',
+        fees_usd: '0.6986',
+        net_usd: '-1.0109',
+      },
+    });
+    expect(cash.netText).toBe('−$1.0109');
+
+    const opPos = {
+      id: 'p1',
+      status: 'open',
+      symbol: 'OP/USDT',
+      exchange: 'binance' as const,
+      short_exchange: 'hyperliquid' as const,
+      long_instrument: 'perp' as const,
+      base_qty: '410',
+    };
+    const rec = reconcileLivePositions([opPos], [], {
+      last_synced_at_ms: 1,
+      positions: [
+        { exchange: 'binance', symbol: 'OP/USDT', instrument: 'perp', direction: 'LONG', quantity: '410', notional_usd: '25.01', margin_used_usd: '8.3367' },
+        { exchange: 'hyperliquid', symbol: 'OP/USDT', instrument: 'perp', direction: 'SHORT', quantity: '410', notional_usd: '25.01', margin_used_usd: '8.3367' },
+      ],
+    });
+    expect(hedgeTotals(rec.groups[0].legs).gross).toBe('$50.02');
+
+    expect(
+      resolveStrategyStatusPresentation(
+        { instance_id: 'd1', name: 'D1', enabled: true, stage: 'production_live', node_online: true, bound_exchanges: ['okx'] },
+        { risk: { isolated_venues: ['okx'] } }
+      ).code
+    ).toBe('risk_suspended');
+
+    const verified = groupStrategyRecords({
+      attribution: 'execution',
+      strategies: [],
+      executions: [
+        {
+          execution_id: 'e1',
+          execution_instance_id: 'b',
+          timestamp_ms: 1,
+          strategy: 'carry',
+          status: 'rolled_back',
+          leg_results: [
+            {
+              exchange: 'okx',
+              symbol: 'ETH/USDT',
+              instrument: 'perp',
+              side: 'sell',
+              avg_fill_price: '3000',
+              filled_qty: '1',
+              latency_us: 1100,
+            },
+          ],
+        },
+      ],
+      hedges: [],
+      positions: [],
+      history: [],
+      orders: [],
+      trades: [],
+      balances: [],
+    });
+    expect(matchesRecord(verified.executions[0], { strategy: 'b', venue: 'okx', query: 'ETHUSDT' })).toBe(true);
+
+    const merged = mergeIncomingDeskWsFrame(
+      { stats: { execution_mode: 'live', trades_filled: 3 } },
+      { _partial: true, _view: 'desk-overview', stats: { trades_filled: 5 } }
+    );
+    expect(merged.stats?.execution_mode).toBe('live');
+    expect(merged.stats?.trades_filled).toBe(5);
+  });
+
+  it('preserves ALL 3 different _partial Desk WS slices arriving within a single 16ms rAF frame', async () => {
+    useDeskTelemetryStore.getState().applyFullSnapshot({
+      stats: { execution_mode: 'live', trades_filled: 2 },
+    });
+
+    ingestDeskWsRawMessage(
+      JSON.stringify({ _partial: true, _view: 'desk-overview', stats: { trades_filled: 18 } })
+    );
+    ingestDeskWsRawMessage(
+      JSON.stringify({
+        _partial: true,
+        _view: 'desk-shields',
+        risk: { stablecoin_peg_healthy: false, isolated_venues: ['bybit'] },
+      })
+    );
+    ingestDeskWsRawMessage(
+      JSON.stringify({ _partial: true, _view: 'desk-fleet', fleet: { online_workers_count: 4 } })
+    );
+
+    await waitFor(() => {
+      const snap = useDeskTelemetryStore.getState().snapshot;
+      expect(snap?.stats?.execution_mode).toBe('live');
+      expect(snap?.stats?.trades_filled).toBe(18);
+      expect(snap?.risk?.stablecoin_peg_healthy).toBe(false);
+      expect(snap?.fleet?.online_workers_count).toBe(4);
+    });
+  });
+});
+
+describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity', () => {
+  beforeEach(() => {
+    class StubWebSocket {
+      public readyState = 1;
+      public send = vi.fn();
+      public close = vi.fn();
+    }
+    vi.stubGlobal('WebSocket', StubWebSocket);
+  });
+
+  it('renders non-zero DeskPublicPosition, DeskPublicOrder, and DeskPublicTrade rows and fail-closed zero-sample decay', () => {
+    const ledgerState = {
+      alpha_decay: {
+        total_samples: 0,
+        survival_rate_50ms_pct: 0,
+        avg_initial_edge_bps: 0,
+        avg_decay_50ms_bps: 0,
+      },
+      exchange_ledger: {
+        last_synced_at_ms: 1700000000000,
+        positions: [
+          {
+            uid: 'dp-1',
+            exchange: 'hyperliquid' as const,
+            symbol: 'ETH/USDT',
+            instrument: 'perp' as const,
+            direction: 'SHORT',
+            quantity: '2.5000',
+            notional_usd: '7525.50',
+            entry_price: '3020.0000',
+            mark_price: '3010.2000',
+            liquidation_price: '3624.0000',
+            unrealized_pnl_usd: '24.5000',
+            cumulative_funding_usd: '4.1200',
+            leverage: '5',
+            margin_mode: 'cross',
+            margin_used_usd: '1505.10',
+          },
+        ],
+        orders: [
+          {
+            uid: 'do-1',
+            exchange: 'binance' as const,
+            symbol: 'ETH/USDT',
+            instrument: 'perp' as const,
+            order_id: 'ord-99',
+            side: 'buy',
+            order_type: 'LIMIT',
+            status: 'FILLED',
+            price: '3008.5000',
+            orig_qty: '2.5000',
+            executed_qty: '2.5000',
+            avg_fill_price: '3008.2500',
+            notional_usd: '7520.63',
+            updated_at_ms: 1700000005000,
+          },
+        ],
+        trades: [
+          {
+            uid: 'dt-1',
+            exchange: 'binance' as const,
+            symbol: 'ETH/USDT',
+            instrument: 'perp' as const,
+            trade_id: 'trd-88',
+            side: 'buy',
+            price: '3008.2500',
+            qty: '2.5000',
+            quote_qty_usd: '7520.63',
+            fee: '1.5041',
+            fee_asset: 'USDT',
+            realized_pnl_usd: '18.7500',
+            timestamp_ms: 1700000005000,
+          },
+        ],
+      },
+    };
+
+    const { container, unmount } = render(
+      <I18nProvider>
+        <ExchangeLedgerPage state={ledgerState} />
+      </I18nProvider>
+    );
+
+    const posText = container.querySelector('#desk-exl-positions-tbody')?.textContent || '';
+    expect(posText).toContain('HYPERLIQUID');
+    expect(posText).toContain('2.5 ($7,525.50)');
+    expect(posText).toContain('$3,020.0000 → $3,010.2000');
+    expect(posText).toContain('+$24.5000');
+
+    fireEvent.click(container.querySelector('[data-sec="orders"]')!);
+    const ordText = container.querySelector('#desk-exl-orders-tbody')?.textContent || '';
+    expect(ordText).toContain('$3,008.2500');
+    expect(ordText).toContain('2.5/2.5 ($7,520.63)');
+
+    fireEvent.click(container.querySelector('[data-sec="trades"]')!);
+    const trdText = container.querySelector('#desk-exl-trades-tbody')?.textContent || '';
+    expect(trdText).toContain('$3,008.2500 × 2.5 ($7,520.63)');
+    expect(trdText).toContain('1.5041 USDT');
+    expect(trdText).toContain('+$18.7500');
+    unmount();
+
+    const { container: decayContainer } = render(
+      <I18nProvider>
+        <DecayPage state={ledgerState} />
+      </I18nProvider>
+    );
+    expect(decayContainer.textContent).not.toContain('72.0%');
+    expect(decayContainer.textContent).not.toContain('90.0%');
+  });
+
+  it('renders LIVE badge from state.stats.execution_mode, HLP vault telemetry, live monitor cards, strategy detail, depeg shield, purges localStorage tokens & wipes session on origin switch', async () => {
+    localStorage.setItem(DESK_SESSION_STORAGE_KEY, '{"legacy":"must-be-purged"}');
+    sessionStorage.setItem(
+      DESK_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        session_id: 'dsid-1',
+        token: 'desk-sess-token',
+        username: 'viewer',
+        display_name: 'Audit Viewer',
+        role: 'viewer',
+        portal: 'desk',
+        created_at_ms: Date.now(),
+        expires_at_ms: Date.now() + 3600_000,
+      })
+    );
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const jsonResp = (data: unknown) => ({
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => data,
+        });
+        if (url.endsWith('/api/desk/auth/me')) {
+          return jsonResp({ ok: true, authenticated: true, username: 'viewer', role: 'viewer' });
+        }
+        if (url.endsWith('/api/desk/auth/ws-ticket')) {
+          return jsonResp({ ok: true, ticket: 'desk-tkt-1' });
+        }
+        return jsonResp({
+          stats: { execution_mode: 'live', trades_filled: 11, uptime_secs: 95 },
+          treasury: {
+            total_protected_nav_usd: '12500.50',
+            wallet_equity_usd: '9300.50',
+            in_flight_usd: '0',
+            hlp_vault: {
+              deposited_equity_usdc: '3200',
+              apr_pct: '18.4',
+              tvl_usd: '45000000',
+              can_withdraw: true,
+            },
+          },
+          live_strategies: [
+            { instance_id: 's-1', name: '实盘策略一', archetype: 'lead_lag_maker_basis_mr', stage: 'production_live', enabled: true },
+            { instance_id: 's-2', name: '实盘策略二', archetype: 'cross_perp_funding_arb', stage: 'canary_live', enabled: false, loss_guard_tripped: true },
+          ],
+          risk: {
+            stablecoin_peg_healthy: false,
+            isolated_venues: ['okx'],
+          },
+        });
+      })
+    );
+
+    const { container } = render(
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(localStorage.getItem(DESK_SESSION_STORAGE_KEY)).toBeNull();
+      expect(container.querySelector('#desk-mode-pill')?.textContent).toContain('LIVE');
+      expect(container.querySelector('#view-desk-overview')?.textContent).toContain('$12,500.50');
+      expect(container.querySelector('#desk-hlp-vault-panel')?.textContent).toContain('$3,200.00');
+    });
+
+    fireEvent.click(container.querySelector('[data-view="desk-live-monitor"]')!);
+    await waitFor(() => {
+      expect(container.querySelector('#desk-lm-count')?.textContent).toBe('1 / 2 已启用');
+    });
+
+    fireEvent.click(screen.getByRole('tab', { name: /策略监控/ }));
+    await waitFor(() => {
+      expect(container.querySelector('#desk-live-strategies')).not.toBeNull();
+    });
+    const rowSearch = screen.getByRole('searchbox', { name: /搜索策略名称/ });
+    fireEvent.change(rowSearch, { target: { value: '实盘策略二' } });
+    fireEvent.click(screen.getByText('查看只读详情'));
+    await waitFor(() => {
+      expect(container.querySelector('#strategy-detail')).not.toBeNull();
+      expect(container.querySelector('#strategy-state-strip')?.textContent).toContain('亏损保护已停机');
+    });
+
+    fireEvent.click(container.querySelector('#strategy-back')!);
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { selected: true }).textContent).toContain('策略监控');
+      expect(screen.getByDisplayValue('实盘策略二')).toBeTruthy();
+    });
+    const searchInput = screen.getByPlaceholderText(/搜索页面/);
+    fireEvent.change(searchInput, { target: { value: '脱锚' } });
+    fireEvent.keyDown(searchInput, { key: 'Enter' });
+    await waitFor(() => {
+      expect(container.querySelector('#shields-grid')?.textContent).toContain('脱锚告警');
+      expect(container.querySelector('#shields-grid')?.textContent).toContain('OKX');
+    });
+
+    // Switch Desk API Origin -> immediately clears active session
+    fireEvent.click(screen.getByText(/Desk API:/));
+    const originInput = screen.getByPlaceholderText('https://desk-api.example.com');
+    fireEvent.change(originInput, { target: { value: 'https://other-desk.example.com' } });
+    fireEvent.submit(originInput.closest('form')!);
+    await waitFor(() => {
+      expect(container.querySelector('#desk-auth-gate')).not.toBeNull();
+      expect(localStorage.getItem(DESK_SESSION_STORAGE_KEY)).toBeNull();
+      expect(sessionStorage.getItem(DESK_SESSION_STORAGE_KEY)).toBeNull();
+    });
+  });
+
+  it('virtualizes 400-row read-only orderbook tables inside a bounded scroll container', async () => {
+    const books = Array.from({ length: 400 }, (_, i) => ({
+      key: `bn-${i}`,
+      symbol: `PAIR${i}/USDT`,
+    }));
+    const { container } = render(
+      <DeskVirtualTable
+        items={books}
+        colSpan={2}
+        emptyMessage="Empty"
+        renderHeader={() => (
+          <tr>
+            <th>Key</th>
+            <th>Symbol</th>
+          </tr>
+        )}
+        getRowKey={(b) => b.key}
+        renderRowCells={(b) => (
+          <>
+            <td>{b.key}</td>
+            <td>{b.symbol}</td>
+          </>
+        )}
+      />
+    );
+    const wrap = container.querySelector('.table-wrap--virtual') as HTMLElement | null;
+    expect(wrap).not.toBeNull();
+    expect(wrap?.style.overflowY).toBe('auto');
+
+    const mountedRows = container.querySelectorAll('tbody tr[data-index]');
+    expect(mountedRows.length).toBeGreaterThan(0);
+    expect(mountedRows.length).toBeLessThan(45);
+
+    enqueueCoalescedDeskWsFrame({ stats: { execution_mode: 'live' } });
+    enqueueCoalescedDeskWsFrame({ _partial: true, stats: { trades_filled: 19 } });
+    await waitFor(() => {
+      const snap = useDeskTelemetryStore.getState().snapshot;
+      expect(snap?.stats?.execution_mode).toBe('live');
+      expect(snap?.stats?.trades_filled).toBe(19);
+    });
+  });
+
+  it('enforces Desk WS { op: "subscribe", view }, > 6,000ms WS staleness watchdog, monotonic snapshot guard, Desk TOTP QR setup + verify, negative liquidationDistance pinning, fail-closed UI, and StrategyRecordsPage pagination', async () => {
+    // 1. Desk WS subscribe protocol & monotonic snapshot guard
+    expect(JSON.parse(buildDeskWsSubscribeFrame('desk-overview'))).toEqual({
+      op: 'subscribe',
+      view: 'desk-overview',
+    });
+    expect(DESK_WS_FRAME_STALE_TIMEOUT_MS).toBe(6_000);
+
+    const store = useDeskTelemetryStore.getState();
+    store.resetTelemetry();
+    const requestWsSeq = useDeskTelemetryStore.getState().wsSeq;
+    const requestStartedAtMs = Date.now() - 250;
+    store.applyMergedFrame({
+      timestamp_ms: 5_000,
+      stats: { execution_mode: 'live', config_version: 8, trades_filled: 55 },
+    });
+    store.applyFullSnapshot(
+      {
+        timestamp_ms: 3_000,
+        stats: { execution_mode: 'paper', config_version: 7, trades_filled: 12 },
+        strategy_labels: [{ instance_id: 's1', name: 'Carry Alpha' }],
+      },
+      { requestWsSeq, requestStartedAtMs }
+    );
+    expect(useDeskTelemetryStore.getState().snapshot?.stats?.execution_mode).toBe('live');
+    expect(useDeskTelemetryStore.getState().snapshot?.stats?.trades_filled).toBe(55);
+    expect(useDeskTelemetryStore.getState().snapshot?.strategy_labels).toHaveLength(1);
+
+    // 2. DeskAuthGate initial TOTP QR setup (totp_setup_required) & totp_verify_required -> POST /api/desk/auth/totp/verify
+    const authCalls: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : null;
+        authCalls.push({ url, method: init?.method || 'GET', body });
+        if (url.endsWith('/api/desk/auth/totp/verify')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              ok: true,
+              token: 'desk-2fa-tok',
+              session: {
+                session_id: 'ds-2fa',
+                token: 'desk-2fa-tok',
+                username: 'viewer',
+                display_name: 'Viewer',
+                role: 'viewer',
+                portal: 'desk',
+                created_at_ms: Date.now(),
+                expires_at_ms: Date.now() + 3600_000,
+              },
+            }),
+          };
+        }
+        if (url.endsWith('/api/desk/strategy-records')) {
+          return {
+            ok: true,
+            status: 200,
+            headers: new Headers({ 'content-type': 'application/json' }),
+            json: async () => ({
+              attribution: 'execution',
+              strategies: [],
+              positions: Array.from({ length: 25 }, (_, idx) => ({
+                uid: `pos-row-${idx + 1}`,
+                exchange: 'binance',
+                symbol: `SYM${idx + 1}/USDT`,
+                instrument: 'perp',
+                direction: 'SHORT',
+                quantity: '1',
+                status: 'OPEN',
+              })),
+            }),
+          };
+        }
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers({ 'content-type': 'application/json' }),
+          json: async () => ({
+            ok: true,
+            totp_setup_required: true,
+            challenge_token: 'desk-chal-77',
+            totp_setup: {
+              secret_base32: 'JBSWY3DPEHPK3PXP',
+              otpauth_uri: 'otpauth://totp/ArbitrageOS:viewer?secret=JBSWY3DPEHPK3PXP&issuer=ArbitrageOS',
+            },
+          }),
+        };
+      })
+    );
+
+    const onDeskAuthed = vi.fn();
+    const { container: gateEl, unmount: uGate } = render(
+      <I18nProvider>
+        <DeskAuthGate
+          apiOrigin="http://127.0.0.1:8081"
+          onChangeApiOrigin={() => {}}
+          onAuthenticated={onDeskAuthed}
+        />
+      </I18nProvider>
+    );
+    fireEvent.change(gateEl.querySelector('#desk-username')!, { target: { value: 'viewer' } });
+    fireEvent.change(gateEl.querySelector('#desk-password')!, { target: { value: 'StrongObserver1!' } });
+    fireEvent.click(gateEl.querySelector('#btn-desk-login')!);
+
+    await waitFor(() => {
+      expect(gateEl.querySelector('#desk-totp-qr-svg-wrap svg path')).not.toBeNull();
+      expect(gateEl.textContent).toContain('JBSWY3DPEHPK3PXP');
+    });
+    fireEvent.change(gateEl.querySelector('#desk-totp')!, { target: { value: '654321' } });
+    fireEvent.submit(gateEl.querySelector('#desk-totp')!.closest('form')!);
+    await waitFor(() => {
+      expect(onDeskAuthed).toHaveBeenCalledTimes(1);
+      const totpCall = authCalls.find((c) => c.url.endsWith('/api/desk/auth/totp/verify'));
+      expect(totpCall?.body).toEqual({
+        challenge_token: 'desk-chal-77',
+        totp_code: '654321',
+      });
+    });
+    uGate();
+
+    // 3. DerivativesRiskPage pins breached liquidation legs (dist <= 0) at the VERY TOP in crimson alert state
+    const { container: derivEl, unmount: uDeriv } = render(
+      <I18nProvider>
+        <DerivativesRiskPage
+          state={{
+            positions: [
+              {
+                id: 'safe-pos',
+                status: 'open',
+                symbol: 'BTC/USDT',
+                exchange: 'binance',
+                short_exchange: 'binance',
+                long_instrument: 'spot',
+                base_qty: '0.1',
+                notional_usd: '6000',
+              },
+              {
+                id: 'breached-pos',
+                status: 'open',
+                symbol: 'SOL/USDT',
+                exchange: 'binance',
+                short_exchange: 'hyperliquid',
+                long_instrument: 'spot',
+                base_qty: '10',
+                notional_usd: '1200',
+              },
+            ],
+            wallets: [{ exchange: 'binance', spot_balances: { BTC: '0.1', SOL: '10' } }],
+            exchange_ledger: {
+              last_synced_at_ms: 100,
+              positions: [
+                {
+                  exchange: 'binance',
+                  symbol: 'BTC/USDT',
+                  instrument: 'perp',
+                  direction: 'SHORT',
+                  quantity: '0.1',
+                  mark_price: '60000',
+                  liquidation_price: '75000',
+                  notional_usd: '6000',
+                  margin_used_usd: '1200',
+                },
+                // SHORT mark_price 120 has breached liquidation_price 112 -> dist = -6.67% <= 0!
+                {
+                  exchange: 'hyperliquid',
+                  symbol: 'SOL/USDT',
+                  instrument: 'perp',
+                  direction: 'SHORT',
+                  quantity: '10',
+                  mark_price: '120',
+                  liquidation_price: '112',
+                  notional_usd: '1200',
+                  margin_used_usd: '240',
+                },
+              ],
+            },
+          }}
+        />
+      </I18nProvider>
+    );
+    expect(derivEl.querySelector('#derivatives-liq-breach-banner')).not.toBeNull();
+    const rows = derivEl.querySelectorAll('tbody tr');
+    expect(rows[0]?.getAttribute('data-liq-breached')).toBe('true');
+    expect(rows[0]?.textContent).toContain('SOL/USDT');
+    expect(rows[0]?.textContent).toContain('强平击穿告警');
+    expect(rows[0]?.textContent).toContain('-6.67%');
+    expect(rows[1]?.textContent).toContain('BTC/USDT');
+    uDeriv();
+
+    // 4. Fail-closed unhydrated Overview & Waterfall + StrategyRecordsPage Prev/Next pagination
+    const { container: pagesEl, unmount: uPages } = render(
+      <I18nProvider>
+        <OverviewPage state={null} />
+        <WaterfallPage state={null} />
+        <StrategyRecordsPage
+          apiConfig={{ apiOrigin: 'http://127.0.0.1:8081', token: 'desk-tok' }}
+        />
+      </I18nProvider>
+    );
+    expect(pagesEl.querySelector('#view-desk-overview')?.textContent).not.toContain('$0.00');
+    expect(pagesEl.querySelector('#view-desk-waterfall')?.textContent).not.toContain('$0.0000');
+
+    await waitFor(() => {
+      expect(pagesEl.querySelector('#btn-desk-records-next')).not.toBeNull();
+      expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('1–20 / 25');
+    });
+    fireEvent.click(pagesEl.querySelector('#btn-desk-records-next')!);
+    await waitFor(() => {
+      expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('21–25 / 25');
+      expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('SYM25/USDT');
+    });
+    fireEvent.click(pagesEl.querySelector('#btn-desk-records-prev')!);
+    await waitFor(() => {
+      expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('1–20 / 25');
+    });
+    uPages();
+  });
+});

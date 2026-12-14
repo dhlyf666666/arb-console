@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "baseUrl": ".",
+    "paths": {
+      "@arb/web-core": ["../../packages/web-core/src/index.ts"],
+      "@arb/web-core/apple-hig.css": ["../../packages/web-core/src/styles/apple-hig.css"]
+    }
+  },
+  "include": ["src", "test", "../../packages/web-core/src"]
+}

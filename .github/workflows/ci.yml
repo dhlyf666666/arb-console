@@ -1,0 +1,30 @@
+name: arb-console-ci
+
+on:
+  push:
+    branches: [main, uat, test]
+  pull_request:
+
+jobs:
+  verify-consoles-and-isolation:
+    name: TypeScript, Vitest & Physical Read-Only Bundle Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Guard against prohibited secret or local files
+        run: |
+          ! git ls-files | grep -E '(^|/)(\.env(\..+)?|AGENTS\.md|GEMINI\.md|\.idea/|\.agents/|.*\.(pem|key|p12|pfx|secret))$' | grep -v '\.env\.example$'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Verify @arb/admin tests & production build
+        run: npm --workspace @arb/admin test && npm --workspace @arb/admin run build
+
+      - name: Verify @arb/desk production build & zero-admin bundle isolation audit
+        run: npm --workspace @arb/desk run build && npm --workspace @arb/desk test

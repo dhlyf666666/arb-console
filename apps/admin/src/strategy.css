@@ -1,0 +1,45 @@
+/* 管理端策略操作列和编辑表单。 */
+.instance-list .row-actions { flex-wrap: nowrap; gap: 6px; }
+.instance-list .btn { padding-inline: 10px; }
+.instance-list td:first-child { min-width: 220px; overflow-wrap: anywhere; }
+.instance-list .mono { white-space: nowrap; }
+.instance-list td:first-child .mono { white-space: normal; }
+.instance-list select { min-width: 138px; }
+#modal-instance .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#modal-instance .form-grid > :is(h3, :last-child) { grid-column: 1/-1; }
+#modal-instance h3 { margin: 0; font-size: var(--text-callout); }
+#modal-instance h3:not(:first-child) { border-top: 1px solid var(--separator); padding-top: 16px; margin-top: 4px; }
+#modal-instance .model-hint { border: none; background: var(--bg-0); color: var(--label-2); }
+#modal-instance .model-hint strong { color: var(--label-1); }
+.account-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.account-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  min-height: var(--target);
+  border-radius: 10px;
+  border: 1px solid var(--separator);
+  cursor: pointer;
+}
+.account-option:has(:checked) { background: var(--accent-blue-tint); border-color: var(--accent); }
+@media (max-width: 640px) {
+  #modal-instance .form-grid, .account-options { grid-template-columns: minmax(0, 1fr); }
+}
+
+.global-status { font-weight: 550; min-height: var(--target); }
+@media (max-width: 560px) {
+  .top-toolbar:has(.global-status) { column-gap: 4px; }
+  .top-toolbar:has(.global-status) .connection { gap: 4px; }
+  .top-toolbar:has(.global-status) .profile-trigger { margin-left: auto; }
+  :lang(en).global-status,
+  .top-toolbar:lang(en):has(.global-status) .toolbar-actions:not(:empty) { order: 1; flex: 1 1 42%; }
+  .top-toolbar:lang(en):has(.global-status) .toolbar-actions .btn { flex: 1; }
+}
+@media (max-width: 374px) {
+  .global-status, .top-toolbar:has(.global-status) .toolbar-actions:not(:empty) {
+    order: 1;
+    flex: 1 1 42%;
+  }
+  .top-toolbar:has(.global-status) .toolbar-actions .btn { flex: 1; }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "arb-console",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "ArbitrageOS Pure Frontend Workspace (@arb/web-core, @arb/admin, @arb/desk)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm --workspace @arb/admin test && npm --workspace @arb/desk test",
+    "build": "npm --workspace @arb/admin run build && npm --workspace @arb/desk run build"
+  }
+}
