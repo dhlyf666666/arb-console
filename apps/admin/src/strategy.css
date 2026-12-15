@@ -1,3 +1,23 @@
+/* 同一份策略合计在总览中按指标卡排列，在列表标题旁横排。 */
+.strategy-totals-link { display: block; width: 100%; min-height: var(--target); text-align: left; }
+.strategy-totals-link .strategy-totals, .strategy-totals-link .kpi-value { display: block; }
+.strategy-totals-link .kpi-label { color: var(--accent-text); }
+.strategy-totals-link .kpi-label::after { content: ' ›'; }
+.strategy-totals-link:hover .kpi-label { text-decoration: underline; }
+.strategy-totals-link .muted { display: block; margin-top: var(--space-1); }
+.strategy-totals .muted, .engine-totals { font-size: var(--text-caption-1); }
+.instance-header .strategy-totals, .engine-totals {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  margin-right: auto;
+}
+.instance-header .kpi-value { margin-top: 0; font-size: var(--text-subhead); }
+@container (max-width: 760px) {
+  .instance-header .strategy-totals, .engine-totals { order: 1; width: 100%; }
+}
+
 /* 管理端策略操作列和编辑表单。 */
 .instance-list .row-actions { flex-wrap: nowrap; gap: 6px; }
 .instance-list .btn { padding-inline: 10px; }
@@ -5,6 +25,11 @@
 .instance-list .mono { white-space: nowrap; }
 .instance-list td:first-child .mono { white-space: normal; }
 .instance-list select { min-width: 138px; }
+@container (max-width: 480px) {
+  /* 并排核对名称和金额，阶段与操作继续在表格内横向浏览。 */
+  .instance-list td:first-child:not([colspan]) { min-width: 0; width: calc(100cqi - 124px); }
+  .instance-list td:first-child > strong { display: block; width: calc(100cqi - 150px); }
+}
 #modal-instance .form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 #modal-instance .form-grid > :is(h3, :last-child) { grid-column: 1/-1; }
 #modal-instance h3 { margin: 0; font-size: var(--text-callout); }

@@ -1,5 +1,5 @@
 /**
- * 全景收益与金库大盘单页（`adm-overview`）：对齐 `treasury.total_protected_nav_usd`、`stats.cumulative_pnl_usd` 与 `hlp_vault.deposited_equity_usdc`。
+ * 全景收益总览。策略累计、交易所账本与本轮引擎统计按各自的统计范围展示。
  */
 
 import React, { useMemo } from 'react';
@@ -12,6 +12,7 @@ import {
   fmtUsd,
   useI18n,
 } from '@arb/web-core';
+import { StrategyTotals } from '../../components/StrategyTotals';
 import type { AdminViewId } from '../../config/navigation';
 import type { DashboardStatePayload } from '../../types/domain';
 
@@ -74,17 +75,14 @@ export default function OverviewPage({
         </div>
 
         <div className="kpi-card">
-          <span className="kpi-label">{t('引擎累计净盈亏 / 成交笔数', 'Cumulative Engine PnL / Fills')}</span>
-          <div className="kpi-value"><PnlAmount value={stats?.cumulative_pnl_usd} /></div>
-          <div className="kpi-sub">
-            {t('成交: ', 'Fills: ')}
-            {stats?.trades_filled ?? '—'} · {t('保护回滚: ', 'Rollbacks: ')}
-            {stats?.trades_rolled_back ?? '—'}
-          </div>
+          <button type="button" className="strategy-totals-link" onClick={() => onNavigate('adm-instances')}
+            title={t('查看策略列表，核对所有阶段的累计已实现盈亏', 'Review realized PnL for all stages in the strategy list')}>
+            <StrategyTotals instances={state?.instances} />
+          </button>
         </div>
 
         <div className="kpi-card">
-          <span className="kpi-label">{t('已启用策略 / 在线节点', 'Enabled Strategies / Workers')}</span>
+          <span className="kpi-label">{t('已启用实盘策略 / 在线节点', 'Enabled Live Strategies / Workers')}</span>
           <div className="kpi-value cyan-text">
             {state?.live_strategies ? activeStrategies : '—'} /{' '}
             {state?.fleet?.online_workers_count ?? '—'}
@@ -155,6 +153,12 @@ export default function OverviewPage({
       <div className="panel">
         <div className="panel-header">
           <h3 className="panel-title">{t('最近成交与回滚', 'Latest Execution & Rollback Feed')}</h3>
+          <div className="engine-totals muted"
+            title={t('从本次引擎启动或最近一次清空统计起计算', 'Since engine startup or the latest statistics reset')}>
+            <span>{t('本轮引擎盈亏', 'Engine session PnL')} <PnlAmount value={stats?.cumulative_pnl_usd} /></span>
+            <span>{t('成交', 'Fills')} {stats?.trades_filled ?? '—'}</span>
+            <span>{t('回滚', 'Rollbacks')} {stats?.trades_rolled_back ?? '—'}</span>
+          </div>
           <button
             type="button"
             className="btn btn-xs btn-tinted"

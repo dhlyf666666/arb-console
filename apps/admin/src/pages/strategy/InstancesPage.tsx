@@ -13,6 +13,7 @@ import {
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
+import { StrategyTotals } from '../../components/StrategyTotals';
 import type {
   DashboardStatePayload,
   InstanceLifecycleStage,
@@ -163,10 +164,11 @@ export default function InstancesPage({
       ) : null}
 
       <div className="panel">
-        <div className="panel-header">
+        <div className="panel-header instance-header">
           <h3 className="panel-title">
-            {t('策略实例', 'Strategies')} ({instances.length})
+            {t('策略实例', 'Strategies')} ({state?.instances?.length ?? '—'})
           </h3>
+          <StrategyTotals instances={state?.instances} />
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-xs btn-tinted" onClick={deployObservationMatrix}>
               {t('部署 18 套影子策略', 'Deploy 18-Algo Shadow Matrix')}
@@ -182,9 +184,9 @@ export default function InstancesPage({
             <thead>
               <tr>
                 <th>{t('策略名称 / 原型', 'Name / Archetype')}</th>
+                <th className="amount">{t('累计已实现盈亏', 'Realized PnL')}</th>
                 <th>{t('当前阶段', 'Stage')}</th>
                 <th>{t('资金配额 / 单笔金额', 'Capital / Order Size')}</th>
-                <th>{t('累计净盈亏 / 成交', 'Realized PnL / Fills')}</th>
                 <th>{t('启用状态', 'Enabled')}</th>
                 <th className="amount">{t('操作', 'Actions')}</th>
               </tr>
@@ -200,6 +202,12 @@ export default function InstancesPage({
                         <span className="mono">
                           {inst.instance_id} (v{inst.version ?? 1})
                         </span>
+                      </div>
+                    </td>
+                    <td className="amount">
+                      <span className="mono"><PnlAmount value={inst.realized_pnl_usd} /></span>
+                      <div className="muted">
+                        {t(`执行 ${inst.trades_count ?? '—'} 笔`, `${inst.trades_count ?? '—'} executions`)}
                       </div>
                     </td>
                     <td>
@@ -219,10 +227,6 @@ export default function InstancesPage({
                     </td>
                     <td className="mono">
                       {fmtUsd(inst.allocated_capital_usd, 0)} / {fmtUsd(inst.order_notional_usd, 0)}
-                    </td>
-                    <td className="mono">
-                      <PnlAmount value={inst.realized_pnl_usd} />{' '}
-                      ({inst.trades_count ?? 0})
                     </td>
                     <td>
                       <span className={`tag ${inst.enabled ? 'tag-positive' : ''}`}>
@@ -266,7 +270,9 @@ export default function InstancesPage({
               ) : (
                 <tr>
                   <td colSpan={6} className="muted">
-                    {t('暂无策略实例，可通过部署向导或右上角创建', 'No strategy instances configured')}
+                    {state?.instances
+                      ? t('暂无策略实例，可通过部署向导或右上角创建', 'No strategy instances configured')
+                      : t('正在同步策略列表', 'Syncing strategies')}
                   </td>
                 </tr>
               )}
