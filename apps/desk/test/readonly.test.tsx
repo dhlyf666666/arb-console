@@ -256,8 +256,8 @@ describe('Observation Desk Read-Only Domain, Navigation & Multi-Frame WS Coalesc
   it('covers 5 groups, 17 read-only views, 18 strategy specs, 17 algorithms & search shortcuts', () => {
     expect(DESK_MENU_GROUPS).toHaveLength(5);
     expect(DESK_PAGE_INDEX.size).toBe(17);
-    expect(ALL_STRATEGY_ARCHETYPES).toHaveLength(22);
-    expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(21);
+    expect(ALL_STRATEGY_ARCHETYPES).toHaveLength(25);
+    expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(24);
 
     for (const arch of ALL_STRATEGY_ARCHETYPES) {
       expect(STRATEGY_DEPLOY_SPECS[arch].bestFitZh.length).toBeGreaterThan(5);

@@ -441,13 +441,13 @@ describe('Domain Engines: QR, Cash Ledger, Strategy Status & Multi-Frame WS Coal
       ).code
     ).toBe('risk_suspended');
 
-    expect(ALL_STRATEGY_ARCHETYPES).toHaveLength(22);
+    expect(ALL_STRATEGY_ARCHETYPES).toHaveLength(25);
     expect(STRATEGY_DEPLOY_SPECS.lead_lag_maker_basis_mr.bestFitZh.length).toBeGreaterThan(5);
     expect(STRATEGY_DEPLOY_SPECS.quant_adaptive_grid.bestFitZh.length).toBeGreaterThan(5);
     expect(STRATEGY_DEPLOY_SPECS.quant_pair_mean_reversion.bestFitZh.length).toBeGreaterThan(5);
     expect(STRATEGY_DEPLOY_SPECS.quant_bollinger_limit_fade.bestFitZh.length).toBeGreaterThan(5);
     expect(STRATEGY_DEPLOY_SPECS.quant_as_market_maker.bestFitZh.length).toBeGreaterThan(5);
-    expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(21);
+    expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(24);
     expect(ADMIN_MENU_GROUPS).toHaveLength(7);
     expect(ADMIN_PAGE_INDEX.size).toBe(29);
     expect(defaultOptimalLeverageForArchetype('spatial_maker_taker')).toBe(5);

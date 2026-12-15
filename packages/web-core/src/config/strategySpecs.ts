@@ -1,5 +1,5 @@
 /**
- * 22 大套利、震荡做市与量化策略完整中英双语生产部署规格、适用/不适用场景及 21 大机会算法分类元数据。
+ * 25 大套利、震荡做市、中周期波段与量化策略完整中英双语生产部署规格、适用/不适用场景及 24 大机会算法分类元数据。
  */
 
 import type { StrategyArchetype } from '../types/shared';
@@ -27,6 +27,9 @@ export const ALL_STRATEGY_ARCHETYPES: readonly StrategyArchetype[] = [
   'quant_pair_mean_reversion',
   'quant_bollinger_limit_fade',
   'quant_as_market_maker',
+  'quant_mtf_trend_trailing',
+  'quant_oi_funding_squeeze',
+  'quant_cvd_absorption_divergence',
 ] as const;
 
 export const ARCH_LABELS_ZH: Record<StrategyArchetype, string> = {
@@ -52,6 +55,9 @@ export const ARCH_LABELS_ZH: Record<StrategyArchetype, string> = {
   quant_pair_mean_reversion: '震荡同板块协整配对均值回归',
   quant_bollinger_limit_fade: '震荡通道极值挂单墙被动接针',
   quant_as_market_maker: '震荡 A-S 库存偏斜被动做市',
+  quant_mtf_trend_trailing: '波段多周期趋势共振与追踪止盈 CTA',
+  quant_oi_funding_squeeze: '波段 OI 持仓异动与资金费率逼空',
+  quant_cvd_absorption_divergence: '波段 CVD 主动成交吸收背离 (Maker)',
 };
 
 export const ARCH_LABELS_EN: Record<StrategyArchetype, string> = {
@@ -77,6 +83,9 @@ export const ARCH_LABELS_EN: Record<StrategyArchetype, string> = {
   quant_pair_mean_reversion: 'Cointegrated Sector Pair Mean-Reversion',
   quant_bollinger_limit_fade: 'Bollinger & L2 Wall Passive Limit Fade',
   quant_as_market_maker: 'Avellaneda-Stoikov Inventory-Skewed MM',
+  quant_mtf_trend_trailing: 'MTF Trend & Chandelier Trailing CTA',
+  quant_oi_funding_squeeze: 'Medium-Horizon OI & Funding Squeeze',
+  quant_cvd_absorption_divergence: 'CVD Absorption Divergence Maker Swing',
 };
 
 export function getArchetypeLabel(key: string, isEn = false): string {
@@ -417,6 +426,45 @@ export const STRATEGY_DEPLOY_SPECS: Record<StrategyArchetype, StrategyScenarioIn
     minCapitalUsd: '$500',
     recommendedSpreadBps: '4.5 bps',
   },
+  quant_mtf_trend_trailing: {
+    bestFitZh: '中周期（15m~2h）单边趋势主升/主跌波段：15m/1h/4h EMA 同向共振 + Kaufman 效率比过滤震荡，单笔盈利覆盖 Taker 费率数倍并由 Chandelier 追踪止盈锁利。',
+    avoidWhenZh: '窄幅无方向横盘死水市（Kaufman 效率比 ER < 0.34 时策略自动静默不追单）。',
+    bestFitEn: 'Medium-horizon (15m–2h) directional trends where 15m/1h/4h EMA alignment and Kaufman ER capture multi-x fee swings with Chandelier trailing stops.',
+    avoidWhenEn: 'Low-efficiency choppy sideways markets (auto-filtered when Kaufman ER < 0.34).',
+    oneLinerZh: '多周期（15m/1h/4h）趋势共振 + 30m Donchian 突破顺势入场，采用 Chandelier ATR 追踪止盈持仓 15m~2h 彻底摆脱高频手续费内耗。',
+    oneLinerEn: 'Multi-timeframe (15m/1h/4h) EMA alignment + 30m Donchian breakout with Chandelier ATR trailing stop.',
+    prereqZh: '高流动性永续合约账户（Hyperliquid / Binance），建议 3x 杠杆、单笔 ≥ $25。',
+    prereqEn: 'Liquid Perp account (Hyperliquid / Binance) at 3x leverage, ≥ $25 per order.',
+    latencyTarget: '≤ 80 ms',
+    minCapitalUsd: '$50',
+    recommendedSpreadBps: '12.0 bps',
+  },
+  quant_oi_funding_squeeze: {
+    bestFitZh: '持仓量（OI）在 15m~1h 级别持续放大且资金费率/预言机溢价极度拥挤时的双向逼空或踩踏主浪，以及去杠杆暴跌后的反抽波段。',
+    avoidWhenZh: 'OI 停滞且资金费率处于中性区间（±0.2bps/h 内）的平静行情。',
+    bestFitEn: '15m–1h OI expansion combined with crowded funding/oracle premium squeezes and post-liquidation flush reversals.',
+    avoidWhenEn: 'Flat OI and neutral funding markets.',
+    oneLinerZh: '监控 15m/1h 链上持仓量异动与资金费率拥挤度，在对手盘被迫平仓启动时顺势切入并由 Chandelier 追踪止盈扩大盈亏比。',
+    oneLinerEn: 'Tracks 15m/1h OI expansion and crowded funding/oracle divergence to ride forced-unwind squeezes with trailing stops.',
+    prereqZh: '需开启 Hyperliquid 链上 OI/资金费遥测与低费率永续账户，建议 3x 杠杆。',
+    prereqEn: 'Hyperliquid on-chain OI/funding telemetry + low-fee Perp account at 3x leverage.',
+    latencyTarget: '≤ 80 ms',
+    minCapitalUsd: '$50',
+    recommendedSpreadBps: '12.0 bps',
+  },
+  quant_cvd_absorption_divergence: {
+    bestFitZh: '价格创 15m 阶段新低/新高但逐笔主动成交量差（CVD）与十档挂单墙出现明显反向吸收背离的波段拐点，使用 Post-Only Maker（1.5 bps）低成本入场。',
+    avoidWhenZh: '伴随极端毒流瀑布且无挂单墙承接的流动性真空插针（内置毒流跳变熔断）。',
+    bestFitEn: '15m swing turning points where active taker CVD diverges from price extremes alongside 10-level L2 wall absorption, entered via Post-Only Maker.',
+    avoidWhenEn: 'Unabsorbed waterfall cascades without L2 wall support (protected by toxic jump filter).',
+    oneLinerZh: '融合真实逐笔主动成交 CVD 吸收背离与十档挂单墙，Post-Only 低费挂单潜伏并配合 Chandelier 追踪止盈。',
+    oneLinerEn: 'Combines live taker CVD absorption divergence with 10-level L2 walls using Post-Only Maker entry and trailing stop.',
+    prereqZh: '高流动性永续合约账户（Hyperliquid Maker 1.5bps 最佳），开启 L2 Top-20 深度与逐笔成交订阅。',
+    prereqEn: 'Liquid Perp account (Hyperliquid 1.5bps Maker ideal) with L2 Top-20 depth and live trades feed.',
+    latencyTarget: '≤ 50 ms',
+    minCapitalUsd: '$50',
+    recommendedSpreadBps: '8.0 bps',
+  },
 };
 
 export interface GuideCategoryGroup {
@@ -468,6 +516,16 @@ export const GUIDE_CATEGORY_GROUPS: readonly GuideCategoryGroup[] = [
     ],
   },
   {
+    key: 'swing',
+    zh: '中周期波段信号',
+    en: 'Medium-Horizon Swing Signals',
+    archetypes: [
+      'quant_mtf_trend_trailing',
+      'quant_oi_funding_squeeze',
+      'quant_cvd_absorption_divergence',
+    ],
+  },
+  {
     key: 'quant',
     zh: '量化因子与自进化 AI',
     en: 'Quant Alpha & Auto-ML',
@@ -491,7 +549,7 @@ export interface AlgoMetaItem {
 }
 
 /**
- * 21 大实时机会与排行榜细分算法元数据（与后端 `AlgorithmId::leaderboard_key()` 严格一一对应）。
+ * 24 大实时机会与排行榜细分算法元数据（与后端 `AlgorithmId::leaderboard_key()` 严格一一对应）。
  */
 export const STRATEGY_ALGO_META: Record<string, AlgoMetaItem> = {
   lead_basis_mr: { zh: '领航被动基差做市', en: 'Lead-Lag Maker MR', tag: 'tag-positive', category: 'cat_spread' },
@@ -515,6 +573,9 @@ export const STRATEGY_ALGO_META: Record<string, AlgoMetaItem> = {
   quant_pair_mr: { zh: '震荡-同板块协整配对回归', en: 'Quant Cointegrated Pair MR', tag: 'tag-positive', category: 'cat_quant' },
   quant_bb_fade: { zh: '震荡-通道极值挂单墙接针', en: 'Quant Bollinger Limit Fade', tag: 'tag-cyan', category: 'cat_quant' },
   quant_as_mm: { zh: '震荡-A-S库存偏斜做市', en: 'Quant A-S Inventory MM', tag: 'tag-cyan', category: 'cat_quant' },
+  quant_mtf_cta: { zh: '波段-多周期趋势追踪CTA', en: 'Quant MTF Trend Trailing', tag: 'tag-positive', category: 'cat_quant' },
+  quant_oi_squeeze: { zh: '波段-OI持仓资金费逼空', en: 'Quant OI Funding Squeeze', tag: 'tag-warning', category: 'cat_quant' },
+  quant_cvd_div: { zh: '波段-CVD吸收背离(Maker)', en: 'Quant CVD Absorption Div', tag: 'tag-positive', category: 'cat_quant' },
 };
 
 const ALGO_ID_TO_LEADERBOARD_KEY: Record<string, string> = {
@@ -540,6 +601,9 @@ const ALGO_ID_TO_LEADERBOARD_KEY: Record<string, string> = {
   quant_pair_mean_reversion: 'quant_pair_mr',
   quant_bollinger_limit_fade: 'quant_bb_fade',
   quant_as_market_maker: 'quant_as_mm',
+  quant_mtf_trend_trailing: 'quant_mtf_cta',
+  quant_oi_funding_squeeze: 'quant_oi_squeeze',
+  quant_cvd_absorption_divergence: 'quant_cvd_div',
 };
 
 /**
@@ -567,6 +631,9 @@ export function classifyOpportunityAlgoKey(opp: {
   if (rk.startsWith('quant_pair_mr:')) return 'quant_pair_mr';
   if (rk.startsWith('quant_bb_fade:')) return 'quant_bb_fade';
   if (rk.startsWith('quant_as_mm:')) return 'quant_as_mm';
+  if (rk.startsWith('quant_mtf_cta:')) return 'quant_mtf_cta';
+  if (rk.startsWith('quant_oi_squeeze:')) return 'quant_oi_squeeze';
+  if (rk.startsWith('quant_cvd_div:')) return 'quant_cvd_div';
   if (rk.startsWith('lead_basis_mr:')) return 'lead_basis_mr';
   if (rk.startsWith('maker_taker:')) return 'maker_taker';
   if (rk.startsWith('perp_spatial:')) return 'perp_spatial';

@@ -44,7 +44,10 @@ export type StrategyArchetype =
   | 'quant_adaptive_grid'
   | 'quant_pair_mean_reversion'
   | 'quant_bollinger_limit_fade'
-  | 'quant_as_market_maker';
+  | 'quant_as_market_maker'
+  | 'quant_mtf_trend_trailing'
+  | 'quant_oi_funding_squeeze'
+  | 'quant_cvd_absorption_divergence';
 
 export type InstanceLifecycleStage =
   | 'backtest'

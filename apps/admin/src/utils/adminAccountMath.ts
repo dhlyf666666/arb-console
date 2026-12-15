@@ -22,6 +22,9 @@ export function defaultOptimalLeverageForArchetype(archetype: string): number {
     case 'quant_funding_snapback':
     case 'quant_adaptive_grid':
     case 'quant_pair_mean_reversion':
+    case 'quant_mtf_trend_trailing':
+    case 'quant_oi_funding_squeeze':
+    case 'quant_cvd_absorption_divergence':
       return 3;
     case 'dislocation_wick_sniper':
     case 'quant_hl_cascade':

@@ -72,6 +72,9 @@ export const ARCHETYPE_DEFAULT_TEMPLATE_IDS: Record<StrategyArchetype, string> =
   quant_pair_mean_reversion: 'tpl-quant-pair-mr',
   quant_bollinger_limit_fade: 'tpl-quant-bb-limit-fade',
   quant_as_market_maker: 'tpl-quant-as-mm',
+  quant_mtf_trend_trailing: 'tpl-quant-mtf-cta',
+  quant_oi_funding_squeeze: 'tpl-quant-oi-squeeze',
+  quant_cvd_absorption_divergence: 'tpl-quant-cvd-div',
 };
 
 export const BUILTIN_PRESET_METADATA: Partial<Record<StrategyArchetype, PresetTemplateItem>> = {
