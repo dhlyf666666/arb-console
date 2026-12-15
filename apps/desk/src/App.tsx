@@ -271,7 +271,13 @@ export function App(): React.ReactElement {
           />
         );
       case 'desk-strategy-records':
-        return <StrategyRecordsPage apiConfig={apiConfig} />;
+        return (
+          <StrategyRecordsPage
+            apiConfig={apiConfig}
+            state={deskState}
+            onOpenStrategyDetail={(instanceId) => setDetail({ instanceId })}
+          />
+        );
       case 'desk-exchange-ledger':
         return <ExchangeLedgerPage state={deskState} />;
       case 'desk-derivatives':

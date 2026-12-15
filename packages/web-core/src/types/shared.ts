@@ -151,6 +151,7 @@ export interface DeskPublicPosition {
   margin_mode?: string;
   margin_used_usd?: string | number;
   updated_at_ms?: number;
+  strategy_ids?: string[];
 }
 
 export interface DeskPublicClosedPosition {
@@ -168,6 +169,7 @@ export interface DeskPublicClosedPosition {
   close_reason?: string;
   opened_at_ms?: number;
   closed_at_ms: number;
+  strategy_ids?: string[];
 }
 
 export interface DeskPublicOrder {
@@ -326,6 +328,7 @@ export interface ExecutionReport {
   expected_profit_usd?: string | number;
   realized_pnl_usd?: string | number;
   total_fees_usd?: string | number;
+  legs?: ExecutionLegResult[];
   leg_results?: ExecutionLegResult[];
   rollback_results?: ExecutionLegResult[];
   total_latency_us?: number;

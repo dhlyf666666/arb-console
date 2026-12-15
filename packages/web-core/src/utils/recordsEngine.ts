@@ -12,6 +12,7 @@ import type {
   ExchangeWalletView,
   ExecutionReport,
   HedgedPosition,
+  SharedTelemetryStateView,
   StrategyRecordsPayload,
 } from '../types/shared';
 import { reconcileLivePositions, type ReconciledLeg } from './reconciliationMath';
@@ -103,11 +104,12 @@ function buildWalletsFromBalances(
 /** 组合和交易所单腿分开保留，按平仓时间倒序排列，缺少时间的记录放在末尾。 */
 export function collectPositionHistory(
   hedges: readonly HedgedPosition[] | undefined,
-  archived: readonly DeskPublicClosedPosition[] | undefined
+  archived: readonly DeskPublicClosedPosition[] | undefined,
+  verified = false
 ) {
   const venueRows = (archived ?? []).map(row => ({
     ...row,
-    strategy_ids: [] as string[],
+    strategy_ids: verified ? (row.strategy_ids ?? []) : ([] as string[]),
     status: 'venue' as const,
   }));
   const hedgeRows = (hedges ?? [])
@@ -178,7 +180,7 @@ export function groupStrategyRecords(
     })),
     ...unmatched.map((row) => ({
       ...row,
-      strategy_ids: [] as string[],
+      strategy_ids: verified ? (row.strategy_ids ?? []) : ([] as string[]),
       status: 'venue' as const,
     })),
   ].sort((a, b) => Number(b.notional_usd ?? 0) - Number(a.notional_usd ?? 0));
@@ -203,11 +205,86 @@ export function groupStrategyRecords(
   return {
     positions,
     executions,
-    history: collectPositionHistory(snapshot.hedges, snapshot.history),
+    history: collectPositionHistory(snapshot.hedges, snapshot.history, verified),
     orders,
     trades,
     candidates,
     balances,
+  };
+}
+
+function positionIdentityKey(pos: DeskPublicPosition): string {
+  if (pos.uid) return pos.uid;
+  return `${pos.account_id ?? ''}|${pos.exchange}|${pos.symbol}|${pos.instrument}|${pos.direction}`;
+}
+
+/**
+ * 将实时 WebSocket 遥测中的最新持仓与对冲组合并入策略明细快照，
+ * 避免接口尚未刷新或冷启动窗口内「当前持仓」显示为空，同时保留快照中已核验的策略归属。
+ */
+export function mergeLiveStateIntoRecordsSnapshot(
+  snapshot: StrategyRecordsPayload | null,
+  state?: SharedTelemetryStateView | null
+): StrategyRecordsPayload | null {
+  if (!snapshot && !state) return null;
+  if (!snapshot) {
+    return {
+      updated_at_ms: state?.exchange_ledger?.last_synced_at_ms ?? state?.timestamp_ms,
+      strategies: state?.live_strategies ?? [],
+      positions: state?.exchange_ledger?.positions ?? [],
+      hedges: state?.positions ?? [],
+      executions: state?.recent_executions ?? [],
+      history: state?.exchange_ledger?.closed_positions ?? [],
+      orders: state?.exchange_ledger?.orders ?? [],
+      trades: state?.exchange_ledger?.trades ?? [],
+    };
+  }
+  if (!state) return snapshot;
+
+  const livePositions = state.exchange_ledger?.positions ?? [];
+  const snapPositions = snapshot.positions ?? [];
+  const liveSyncMs = state.exchange_ledger?.last_synced_at_ms ?? 0;
+  const snapUpdatedMs = snapshot.updated_at_ms ?? 0;
+  const shouldAdoptLivePositions =
+    livePositions.length > 0 && (snapPositions.length === 0 || liveSyncMs > snapUpdatedMs);
+
+  let nextPositions = snapshot.positions;
+  if (shouldAdoptLivePositions) {
+    const ownerByKey = new Map<string, string[]>();
+    for (const row of snapPositions) {
+      if (row.strategy_ids?.length) {
+        ownerByKey.set(positionIdentityKey(row), row.strategy_ids);
+      }
+    }
+    nextPositions = livePositions.map((row) => {
+      const preserved = row.strategy_ids?.length ? row.strategy_ids : ownerByKey.get(positionIdentityKey(row));
+      return preserved?.length ? { ...row, strategy_ids: preserved } : row;
+    });
+  }
+
+  const nextHedges =
+    (snapshot.hedges?.length ?? 0) === 0 && (state.positions?.length ?? 0) > 0
+      ? state.positions
+      : snapshot.hedges;
+  const nextStrategies =
+    (snapshot.strategies?.length ?? 0) === 0 && (state.live_strategies?.length ?? 0) > 0
+      ? state.live_strategies
+      : snapshot.strategies;
+
+  if (
+    nextPositions === snapshot.positions &&
+    nextHedges === snapshot.hedges &&
+    nextStrategies === snapshot.strategies
+  ) {
+    return snapshot;
+  }
+
+  return {
+    ...snapshot,
+    updated_at_ms: Math.max(snapUpdatedMs, liveSyncMs),
+    positions: nextPositions,
+    hedges: nextHedges,
+    strategies: nextStrategies,
   };
 }
 
@@ -258,13 +335,18 @@ function extractRecordMarkets(
   ];
 }
 
-/** 返回列表行标识。缺少原始编号时使用市场、标的和记录时点区分同一币对的多条记录。 */
+/** 返回列表行标识。缺少原始编号时使用市场、标的、归属与记录时点区分同一币对的多条记录。 */
 export function recordRowKey(row: Record<string, unknown>): string {
   const id = row.execution_id || row.uid || row.order_id || row.trade_id || row.id;
   if (id) return String(id);
-  const asset = row.symbol || row.asset || row.route_key || 'sym';
+  const legs = (row.legs ?? row.leg_results) as Array<{ exchange?: string; symbol?: string }> | undefined;
+  const firstLeg = Array.isArray(legs) && legs.length > 0 ? legs[0] : undefined;
+  const venue = row.exchange || firstLeg?.exchange || 'ex';
+  const asset = row.symbol || row.asset || row.route_key || firstLeg?.symbol || 'sym';
   const timestamp = row.timestamp_ms ?? row.updated_at_ms ?? row.detected_at_ms ?? row.closed_at_ms;
-  return `${row.exchange || 'ex'}-${row.account_id || ''}-${asset}-${timestamp ?? row.amount ?? row.quantity ?? ''}`;
+  const owner = Array.isArray(row.strategy_ids) ? row.strategy_ids.join(',') : '';
+  const side = row.direction || row.side || row.status || '';
+  return `${venue}-${row.account_id || ''}-${asset}-${side}-${owner}-${timestamp ?? row.amount ?? row.quantity ?? ''}`;
 }
 
 export function resolveRecordStatusKey(

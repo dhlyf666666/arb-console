@@ -452,7 +452,13 @@ export function App(): React.ReactElement {
           />
         );
       case 'adm-strategy-records':
-        return <StrategyRecordsPage apiConfig={apiConfig} />;
+        return (
+          <StrategyRecordsPage
+            apiConfig={apiConfig}
+            state={dashState}
+            onOpenStrategyDetail={(instanceId) => setDetail({ instanceId })}
+          />
+        );
       case 'adm-exchange-ledger':
         return (
           <ExchangeLedgerPage

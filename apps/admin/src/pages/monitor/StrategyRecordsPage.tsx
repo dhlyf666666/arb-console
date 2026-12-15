@@ -2,16 +2,28 @@
  * 策略全量归因明细单页（`adm-strategy-records`）：按策略与 7 大维度分页检索成交、对冲、持仓与订单流水。
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
-import { recordRowKey, RecordStatus, PnlAmount, useI18n, usePageTab } from '@arb/web-core';
-import type { StrategyRecordsPayload } from '../../types/domain';
-import { groupStrategyRecords, matchesRecord, paginateStrategyRows } from '@arb/web-core';
+import {
+  ALL_EXCHANGES,
+  StrategyRecordsTable,
+  groupStrategyRecords,
+  matchesRecord,
+  mergeLiveStateIntoRecordsSnapshot,
+  paginateStrategyRows,
+  useI18n,
+  usePageTab,
+} from '@arb/web-core';
+import type { DashboardStatePayload, StrategyRecordsPayload } from '../../types/domain';
 
 export default function StrategyRecordsPage({
   apiConfig,
+  state,
+  onOpenStrategyDetail,
 }: {
   apiConfig: ApiClientConfig;
+  state?: DashboardStatePayload | null;
+  onOpenStrategyDetail?: (instanceId: string) => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
   const tabs = [
@@ -52,18 +64,31 @@ export default function StrategyRecordsPage({
     void refresh();
   }, [refresh]);
 
+  const liveRevision = `${state?.exchange_ledger?.last_synced_at_ms ?? 0}:${state?.stats?.trades_filled ?? 0}:${state?.stats?.trades_rolled_back ?? 0}:${state?.positions?.length ?? 0}`;
+  const prevRevisionRef = useRef(liveRevision);
+  useEffect(() => {
+    if (!state || prevRevisionRef.current === liveRevision) return;
+    prevRevisionRef.current = liveRevision;
+    void refresh();
+  }, [liveRevision, refresh, state]);
+
+  const effectiveSnapshot = useMemo(
+    () => mergeLiveStateIntoRecordsSnapshot(snapshot, state),
+    [snapshot, state]
+  );
+
   const groups = useMemo(
-    () => (snapshot ? groupStrategyRecords(snapshot, isEn) : null),
-    [snapshot, isEn]
+    () => (effectiveSnapshot ? groupStrategyRecords(effectiveSnapshot, isEn) : null),
+    [effectiveSnapshot, isEn]
   );
 
   const strategyNameMap = useMemo(() => {
     const m = new Map<string, string>();
-    for (const s of snapshot?.strategies ?? []) {
+    for (const s of effectiveSnapshot?.strategies ?? []) {
       m.set(s.instance_id, s.name);
     }
     return m;
-  }, [snapshot]);
+  }, [effectiveSnapshot]);
 
   const activeRows = useMemo(() => {
     if (!groups) return [];
@@ -98,7 +123,12 @@ export default function StrategyRecordsPage({
               className={`seg-btn ${tab === k ? 'is-active' : ''}`}
               onClick={() => setTab(k)}
             >
-              {labelTxt}
+              <span>{labelTxt}</span>
+              {groups ? (
+                <span aria-hidden="true" className="muted mono" style={{ marginLeft: 4, fontSize: 'var(--text-caption-1)' }}>
+                  {groups[k].length}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
@@ -126,7 +156,7 @@ export default function StrategyRecordsPage({
               }}
             >
               <option value="">{t('全部策略', 'All Strategies')}</option>
-              {(snapshot?.strategies ?? []).map((s) => (
+              {(effectiveSnapshot?.strategies ?? []).map((s) => (
                 <option key={s.instance_id} value={s.instance_id}>
                   {s.name}
                 </option>
@@ -147,7 +177,7 @@ export default function StrategyRecordsPage({
             }}
           >
             <option value="">{t('全部交易所', 'All Exchanges')}</option>
-            {['binance', 'okx', 'bybit', 'hyperliquid', 'hotcoin', 'astralx'].map((ex) => (
+            {ALL_EXCHANGES.map((ex) => (
               <option key={ex} value={ex}>
                 {ex.toUpperCase()}
               </option>
@@ -197,61 +227,13 @@ export default function StrategyRecordsPage({
 
       </div>
       <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>{t('币对 / 交易所', 'Market / Venue')}</th>
-              {tab !== 'balances' ? <th>{t('关联策略', 'Strategy')}</th> : null}
-              <th>{t('核心数量 / 价格', 'Details')}</th>
-              <th>{t('状态 / 盈亏', 'Status / PnL')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paged.rows.length > 0 ? (
-              paged.rows.map((row) => {
-                const stratNames =
-                  row.strategy_ids.length > 0
-                    ? row.strategy_ids.map((id) => strategyNameMap.get(id) || id).join(', ')
-                    : t('未归属', 'Unassigned');
-                return (
-                  <tr key={recordRowKey(row)}>
-                    <td>
-                      <strong>{String(row.symbol || row.asset || row.route_key || '—')}</strong>
-                      <div className="muted mono" style={{ fontSize: 'var(--text-caption-1)' }}>
-                        {String(row.exchange || '').toUpperCase()}
-                      </div>
-                    </td>
-                    {tab !== 'balances' ? <td>{stratNames}</td> : null}
-                    <td className="mono">
-                      {String(
-                        row.summary ||
-                          row.amount ||
-                          row.quantity ||
-                          row.executed_qty ||
-                          row.qty ||
-                          row.base_qty ||
-                          '—'
-                      )}
-                    </td>
-                    <td>
-                      {row.realized_pnl_usd !== undefined ? (
-                        <span className="mono"><PnlAmount value={row.realized_pnl_usd} /></span>
-                      ) : (
-                        <RecordStatus value={String(row.status || '')} />
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            ) : (
-              <tr>
-                <td colSpan={4} className="muted">
-                  {t('暂无匹配明细记录', 'No matching records')}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <StrategyRecordsTable
+          tab={tab}
+          rows={paged.rows}
+          strategyNameMap={strategyNameMap}
+          showStrategyColumn={tab !== 'balances'}
+          onSelectStrategy={onOpenStrategyDetail}
+        />
       </div>
     </section>
   );

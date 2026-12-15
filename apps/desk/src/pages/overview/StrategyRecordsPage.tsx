@@ -2,16 +2,31 @@
  * 观测台策略归因记录 7 维分页检索只读单页（`desk-strategy-records`）。
  */
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { deskApiFetch, type DeskApiClientConfig } from '../../api/deskHttpClient';
-import { recordRowKey, RecordStatus, useI18n, usePageTab } from '@arb/web-core';
-import { ALL_EXCHANGES, type StrategyRecordsPayload } from '../../types/deskDomain';
-import { groupStrategyRecords, matchesRecord, paginateStrategyRows, type FilterableRecordRow } from '@arb/web-core';
+import {
+  StrategyRecordsTable,
+  groupStrategyRecords,
+  matchesRecord,
+  mergeLiveStateIntoRecordsSnapshot,
+  paginateStrategyRows,
+  useI18n,
+  usePageTab,
+} from '@arb/web-core';
+import {
+  ALL_EXCHANGES,
+  type DeskStatePayload,
+  type StrategyRecordsPayload,
+} from '../../types/deskDomain';
 
 export default function StrategyRecordsPage({
   apiConfig,
+  state,
+  onOpenStrategyDetail,
 }: {
   apiConfig: DeskApiClientConfig;
+  state?: DeskStatePayload | null;
+  onOpenStrategyDetail?: (instanceId: string) => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
   const tabs = [
@@ -25,6 +40,8 @@ export default function StrategyRecordsPage({
   ] as const;
   const [tab, setTab] = usePageTab(tabs);
   const [snapshot, setSnapshot] = useState<StrategyRecordsPayload | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [strategyFilter, setStrategyFilter] = useState('');
   const [venue, setVenue] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
@@ -32,6 +49,7 @@ export default function StrategyRecordsPage({
   useEffect(() => setPage(1), [tab]);
 
   const loadRecords = useCallback(async () => {
+    setLoading(true);
     try {
       const res = await deskApiFetch<StrategyRecordsPayload>(
         apiConfig,
@@ -40,6 +58,8 @@ export default function StrategyRecordsPage({
       setSnapshot(res);
     } catch {
       // 保留上次只读快照
+    } finally {
+      setLoading(false);
     }
   }, [apiConfig]);
 
@@ -47,16 +67,46 @@ export default function StrategyRecordsPage({
     void loadRecords();
   }, [loadRecords]);
 
-  const groups = useMemo(
-    () => (snapshot ? groupStrategyRecords(snapshot, isEn) : null),
-    [snapshot, isEn]
+  const liveRevision = `${state?.exchange_ledger?.last_synced_at_ms ?? 0}:${state?.stats?.trades_filled ?? 0}:${state?.stats?.trades_rolled_back ?? 0}:${state?.positions?.length ?? 0}`;
+  const prevRevisionRef = useRef(liveRevision);
+  useEffect(() => {
+    if (!state || prevRevisionRef.current === liveRevision) return;
+    prevRevisionRef.current = liveRevision;
+    void loadRecords();
+  }, [liveRevision, loadRecords, state]);
+
+  const effectiveSnapshot = useMemo(
+    () => mergeLiveStateIntoRecordsSnapshot(snapshot, state),
+    [snapshot, state]
   );
+
+  const groups = useMemo(
+    () => (effectiveSnapshot ? groupStrategyRecords(effectiveSnapshot, isEn) : null),
+    [effectiveSnapshot, isEn]
+  );
+
+  const strategyNameMap = useMemo(() => {
+    const m = new Map<string, string>();
+    for (const s of effectiveSnapshot?.strategies ?? []) {
+      m.set(s.instance_id, s.name);
+    }
+    return m;
+  }, [effectiveSnapshot]);
 
   const filtered = useMemo(() => {
     if (!groups) return [];
-    const list = groups[tab] || [];
-    return list.filter((row) => matchesRecord(row, { tab, venue, query }));
-  }, [groups, tab, venue, query]);
+    const list = groups[tab] as unknown as Array<
+      { strategy_ids: string[] } & Record<string, unknown>
+    >;
+    return list.filter((row) =>
+      matchesRecord(row, {
+        tab,
+        strategy: tab === 'balances' ? '' : strategyFilter,
+        venue,
+        query,
+      })
+    );
+  }, [groups, tab, strategyFilter, venue, query]);
 
   const paged = useMemo(
     () => paginateStrategyRows(filtered, page, 20, isEn),
@@ -76,13 +126,47 @@ export default function StrategyRecordsPage({
               className={`seg-btn ${tab === k ? 'is-active' : ''}`}
               onClick={() => setTab(k)}
             >
-              {labelTxt}
+              <span>{labelTxt}</span>
+              {groups ? (
+                <span aria-hidden="true" className="muted mono" style={{ marginLeft: 4, fontSize: 'var(--text-caption-1)' }}>
+                  {groups[k].length}
+                </span>
+              ) : null}
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className="btn btn-xs btn-tinted"
+          disabled={loading}
+          onClick={loadRecords}
+        >
+          {loading ? t('加载中...', 'Loading...') : t('刷新明细', 'Refresh')}
+        </button>
       </div>
       <div className="list-toolbar">
         <div className="record-filters">
+          {tab !== 'balances' && (effectiveSnapshot?.strategies?.length ?? 0) > 0 ? (
+            <select
+              className="nav-search-input"
+              aria-label={t('策略', 'Strategy')}
+              value={strategyFilter}
+              onChange={(e) => {
+                setStrategyFilter(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">{t('全部策略', 'All Strategies')}</option>
+              {(effectiveSnapshot?.strategies ?? []).map((s) => (
+                <option key={s.instance_id} value={s.instance_id}>
+                  {s.name}
+                </option>
+              ))}
+              {tab !== 'candidates' ? (
+                <option value="__unowned__">{t('未归属记录', 'Unassigned')}</option>
+              ) : null}
+            </select>
+          ) : null}
           <select
             className="nav-search-input"
             aria-label={t('交易所', 'Exchange')}
@@ -143,46 +227,13 @@ export default function StrategyRecordsPage({
         </div>
       </div>
       <div className="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>{t('市场 / 币对', 'Market / Pair')}</th>
-              <th>{t('状态 / 方向', 'Status')}</th>
-              <th>{t('详情摘要', 'Summary')}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {paged.rows.length > 0 ? (
-              paged.rows.map((rawRow) => {
-                const r = rawRow as FilterableRecordRow &
-                  Record<string, unknown> & {
-                    summary?: string;
-                    amount?: string | number;
-                    quantity?: string | number;
-                  };
-                return (
-                  <tr key={recordRowKey(r)}>
-                    <td className="mono">
-                      {String(r.exchange || '').toUpperCase()} · {r.symbol || r.asset || '—'}
-                    </td>
-                    <td>
-                      <RecordStatus value={r.status || r.side || ''} />
-                    </td>
-                    <td className="mono">
-                      {r.summary || r.amount || r.quantity || '—'}
-                    </td>
-                  </tr>
-                );
-              })
-            ) : (
-              <tr>
-                <td colSpan={3} className="muted">
-                  {t('暂无匹配的策略明细记录', 'No matching strategy records')}
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
+        <StrategyRecordsTable
+          tab={tab}
+          rows={paged.rows}
+          strategyNameMap={strategyNameMap}
+          showStrategyColumn={tab !== 'balances'}
+          onSelectStrategy={onOpenStrategyDetail}
+        />
       </div>
     </section>
   );
