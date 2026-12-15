@@ -365,6 +365,12 @@ export interface ArbitrageOpportunity {
   legs?: PlannedLeg[];
 }
 
+export interface StrategyGateNoticeView {
+  code: string;
+  message: string;
+  updated_at_ms: number;
+}
+
 export interface InstanceLiveMonitorView {
   instance_id: string;
   name: string;
@@ -379,17 +385,49 @@ export interface InstanceLiveMonitorView {
   allocated_capital_usd?: string | number;
   order_notional_usd?: string | number;
   min_net_spread_bps?: string | number;
+  target_leverage?: string | number;
+  symbols?: string[];
+  symbols_count?: number;
+  uses_spot?: boolean;
+  uses_perp?: boolean;
+  candidates_scanned_count?: number;
+  qualified_triggers_count?: number;
+  best_candidate_edge_bps?: string | number | null;
+  best_candidate_symbol?: string | null;
+  last_candidate_edge_bps?: string | number | null;
+  last_candidate_symbol?: string | null;
+  last_candidate_route?: string | null;
+  last_candidate_at_ms?: number | null;
   realized_pnl_usd?: string | number;
+  closed_pnl_usd?: string | number;
+  closed_gross_pnl_usd?: string | number;
+  cumulative_fees_usd?: string | number;
+  fee_pnl_usd?: string | number;
+  unrealized_pnl_usd?: string | number;
   trades_count?: number;
+  filled_trades_count?: number;
+  rolled_back_trades_count?: number;
+  rejected_trades_count?: number;
+  closed_trades_count?: number;
+  winning_trades_count?: number;
+  losing_trades_count?: number;
+  win_rate_pct?: string | number | null;
+  profit_factor?: string | number | null;
   shadow_signals_count?: number;
   open_positions_count?: number;
   bound_exchanges?: ExchangeId[];
+  venue_rtts_ms?: Array<[ExchangeId, number]>;
   assigned_node_id?: string | null;
+  assigned_region?: string | null;
   node_region?: string | null;
   node_online?: boolean;
+  max_loss_usd?: string | number;
+  current_tracked_loss_usd?: string | number;
   loss_guard_tripped?: boolean;
   loss_guard_reason?: string | null;
   alpha_decay_50ms_survival_pct?: string | number;
+  last_execution_at_ms?: number | null;
+  last_gate_notice?: StrategyGateNoticeView | null;
   recent_executions?: ExecutionReport[];
   recent_candidates?: ArbitrageOpportunity[];
 }

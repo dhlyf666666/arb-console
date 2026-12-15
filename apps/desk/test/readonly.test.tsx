@@ -38,6 +38,7 @@ import {
 } from '../src/config/deskNavigation';
 import OverviewPage from '../src/pages/overview/OverviewPage';
 import LiveMonitorPage from '../src/pages/overview/LiveMonitorPage';
+import StrategyDetailPage from '../src/pages/overview/StrategyDetailPage';
 import StrategyRecordsPage from '../src/pages/overview/StrategyRecordsPage';
 import WaterfallPage from '../src/pages/overview/WaterfallPage';
 import DerivativesRiskPage from '../src/pages/portfolio/DerivativesRiskPage';
@@ -927,5 +928,72 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
       expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('1–20 / 25');
     });
     uPages();
+  });
+
+  it('renders StrategyDetailPage win rate, closed PnL, fee PnL, and fail-closed empty win rate in read-only mode', () => {
+    const { container, unmount } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="live-swing"
+          state={{
+            live_strategies: [
+              {
+                instance_id: 'live-swing',
+                name: '实盘-波段信号',
+                archetype: 'quant_mtf_trend_trailing',
+                stage: 'production_live',
+                enabled: true,
+                assigned_node_id: 'worker-tyo-01',
+                assigned_region: 'ap-northeast-1',
+                node_online: true,
+                closed_trades_count: 10,
+                winning_trades_count: 6,
+                losing_trades_count: 4,
+                win_rate_pct: '60.0',
+                closed_pnl_usd: '0.3200',
+                closed_gross_pnl_usd: '0.5000',
+                realized_pnl_usd: '0.3100',
+                cumulative_fees_usd: '0.1900',
+                fee_pnl_usd: '-0.1900',
+                open_positions_count: 1,
+                unrealized_pnl_usd: '0.0450',
+                filled_trades_count: 21,
+                rolled_back_trades_count: 0,
+              },
+            ],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(container.textContent).toContain('60.0%');
+    expect(container.textContent).toContain('+$0.3200');
+    expect(container.textContent).toContain('−$0.1900');
+    expect(container.textContent).toContain('+$0.0450');
+    unmount();
+
+    const { container: emptyEl, unmount: unmountEmpty } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="fresh-live"
+          state={{
+            live_strategies: [
+              {
+                instance_id: 'fresh-live',
+                name: '新策略',
+                enabled: true,
+                closed_trades_count: 0,
+                win_rate_pct: null,
+              },
+            ],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(emptyEl.textContent).toContain('暂无已平仓记录');
+    unmountEmpty();
   });
 });

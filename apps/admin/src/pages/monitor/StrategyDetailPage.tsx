@@ -3,16 +3,21 @@
  * 对齐 `GET /api/admin/instances/:id/runtime`（`strategy_ledger`）及 `/toggle`、`/pause-new-orders`、`/close-positions`、`/sell-spot`。
  */
 
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   RecordStatus,
+  StrategyExecutionOverview,
   bpsToPctText,
+  classifyExecutionKind,
   fmtDateTime,
   fmtNum,
+  fmtUsd,
   PnlAmount,
   getArchetypeLabel,
   getStageLabel,
+  parseStrictFiniteNumber,
   resolveStrategyStatusPresentation,
+  trimQuantityZeros,
   useI18n,
   usePageTab,
 } from '@arb/web-core';
@@ -25,6 +30,7 @@ import type {
   DeskPublicPosition,
   DeskPublicTrade,
   ExchangeId,
+  ExecutionReport,
   HedgedPosition,
   InstanceLiveMonitorView,
   StrategyArchetype,
@@ -49,14 +55,33 @@ interface StrategyScopedSpotBalance {
   amount?: string | number;
   quantity?: string | number;
   estimated_usd?: string | number;
+  usd_value?: string | number;
+}
+
+interface StrategyPositionHistoryRow {
+  kind?: string;
+  exchange: ExchangeId;
+  symbol: string;
+  direction?: string;
+  closed_qty?: string | number;
+  notional_usd?: string | number;
+  entry_price?: string | number;
+  exit_price?: string | number;
+  realized_pnl_usd?: string | number;
+  funding_usd?: string | number;
+  close_reason?: string;
+  opened_at_ms?: number;
+  closed_at_ms: number;
 }
 
 interface StrategyLedgerView {
   open_hedged_positions?: HedgedPosition[];
   open_perp_positions?: DeskPublicPosition[];
+  position_history?: StrategyPositionHistoryRow[];
   spot_balances?: StrategyScopedSpotBalance[];
   order_history?: DeskPublicOrder[];
   trade_history?: DeskPublicTrade[];
+  executions?: ExecutionReport[];
 }
 
 interface StrategyRuntimeDetailResponse {
@@ -97,16 +122,28 @@ export default function StrategyDetailPage({
     void loadRuntime();
   }, [loadRuntime]);
 
-  const liveItem: InstanceLiveMonitorView =
-    runtimeSnap?.detail ||
-    state?.live_strategies?.find((s) => s.instance_id === instanceId) || {
-      instance_id: instanceId,
-      name: runtimeSnap?.instance?.name || instanceId,
-      archetype: runtimeSnap?.instance?.archetype,
-      stage: runtimeSnap?.instance?.stage,
-      enabled: runtimeSnap?.instance?.enabled ?? false,
-      pause_new_orders: runtimeSnap?.instance?.pause_new_orders ?? false,
-    };
+  const liveRevision = `${state?.exchange_ledger?.last_synced_at_ms ?? 0}:${state?.stats?.trades_filled ?? 0}:${state?.stats?.trades_rolled_back ?? 0}:${state?.positions?.length ?? 0}`;
+  const prevRevisionRef = useRef(liveRevision);
+  useEffect(() => {
+    if (!state || prevRevisionRef.current === liveRevision) return;
+    prevRevisionRef.current = liveRevision;
+    void loadRuntime();
+  }, [liveRevision, loadRuntime, state]);
+
+  const wsItem = state?.live_strategies?.find((s) => s.instance_id === instanceId);
+  const liveItem: InstanceLiveMonitorView = useMemo(() => {
+    const base =
+      runtimeSnap?.detail ||
+      wsItem || {
+        instance_id: instanceId,
+        name: runtimeSnap?.instance?.name || instanceId,
+        archetype: runtimeSnap?.instance?.archetype,
+        stage: runtimeSnap?.instance?.stage,
+        enabled: runtimeSnap?.instance?.enabled ?? false,
+        pause_new_orders: runtimeSnap?.instance?.pause_new_orders ?? false,
+      };
+    return wsItem ? { ...base, ...wsItem } : base;
+  }, [instanceId, runtimeSnap?.detail, runtimeSnap?.instance, wsItem]);
 
   const archKey = (liveItem.archetype || 'spatial_taker_taker') as StrategyArchetype;
   const statusInfo = resolveStrategyStatusPresentation(liveItem, state ?? undefined, isEn);
@@ -288,15 +325,26 @@ export default function StrategyDetailPage({
 
   const ledger = runtimeSnap?.strategy_ledger;
   const openPerps = ledger?.open_perp_positions ?? [];
+  const openHedges = ledger?.open_hedged_positions ?? [];
+  const positionHistory = ledger?.position_history ?? [];
   const spotBalances = ledger?.spot_balances ?? [];
   const orders = ledger?.order_history ?? [];
   const trades = ledger?.trade_history ?? [];
+  const executions =
+    ledger?.executions && ledger.executions.length > 0
+      ? ledger.executions
+      : (liveItem.recent_executions ?? []);
+  const candidates = liveItem.recent_candidates ?? [];
 
   const tabs = [
-    ['ledger', `${t('关联实仓与现货', 'Positions & Spot')} (${openPerps.length + spotBalances.length})`],
-    ['executions', t('该策略成交回报', 'Executions')],
-    ['candidates', t('实时候选差价信号', 'Candidate Signals')],
-    ['orders', `${t('委托与交易所流水', 'Orders & Fills')} (${orders.length + trades.length})`],
+    [
+      'ledger',
+      `${t('关联实仓与现货', 'Positions & Spot')} (${openPerps.length + openHedges.length + spotBalances.length})`,
+    ],
+    ['history', `${t('已平仓历史', 'Closed History')} (${positionHistory.length})`],
+    ['executions', `${t('策略成交回报', 'Executions')} (${executions.length})`],
+    ['candidates', `${t('实时候选信号', 'Candidates')} (${candidates.length})`],
+    ['orders', `${t('委托与成交明细', 'Orders & Fills')} (${trades.length + orders.length})`],
   ] as const;
   const [tab, setTab] = usePageTab(tabs);
   return (
@@ -311,6 +359,9 @@ export default function StrategyDetailPage({
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void loadRuntime()}>
+            {t('刷新实况', 'Refresh')}
+          </button>
           <button type="button" className="btn btn-xs" onClick={() => onOpenGuide(archKey)}>
             {t('策略说明', 'Strategy Guide')}
           </button>
@@ -362,6 +413,11 @@ export default function StrategyDetailPage({
         </span>
       </div>
 
+      <StrategyExecutionOverview
+        item={liveItem}
+        fallbackOpenCount={openPerps.length + openHedges.length}
+      />
+
       <div className="segmented" role="tablist">
         {tabs.map(([k, labelTxt]) => (
           <button
@@ -409,7 +465,7 @@ export default function StrategyDetailPage({
                         </td>
                         <td className="mono">{b.amount ?? b.quantity ?? '0'}</td>
                         <td className="mono">
-                          ${fmtNum(b.estimated_usd ?? 0, 2)}{' '}
+                          ${fmtNum(b.estimated_usd ?? b.usd_value ?? 0, 2)}{' '}
                           <button
                             type="button"
                             className="btn btn-xs"
@@ -435,6 +491,65 @@ export default function StrategyDetailPage({
         </div>
       ) : null}
 
+      {tab === 'history' ? (
+        <div className="panel">
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>{t('币对 / 类型', 'Pair / Kind')}</th>
+                  <th>{t('交易所 / 方向', 'Venue / Side')}</th>
+                  <th>{t('数量 / 名义价值', 'Qty / Notional')}</th>
+                  <th>{t('开 / 平均价', 'Entry → Exit')}</th>
+                  <th>{t('平仓原因 / 时间', 'Reason / Closed')}</th>
+                  <th className="amount">{t('资金费 / 盈亏', 'Funding / PnL')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {positionHistory.length > 0 ? (
+                  positionHistory.map((row, idx) => (
+                    <tr key={`${row.exchange}-${row.symbol}-${row.closed_at_ms}-${idx}`}>
+                      <td>
+                        <strong>{row.symbol}</strong>
+                        <div className="muted">{row.kind === 'hedged_spot_perp' ? t('对冲组合', 'Hedge') : t('永续合约', 'Perp')}</div>
+                      </td>
+                      <td className="mono">
+                        {row.exchange.toUpperCase()} · {row.direction || '—'}
+                      </td>
+                      <td className="mono">
+                        {trimQuantityZeros(row.closed_qty)}
+                        <div className="muted">{fmtUsd(row.notional_usd)}</div>
+                      </td>
+                      <td className="mono">
+                        ${fmtNum(row.entry_price ?? 0, 4)} → ${fmtNum(row.exit_price ?? 0, 4)}
+                      </td>
+                      <td>
+                        <div>{row.close_reason || '—'}</div>
+                        <div className="mono muted">{fmtDateTime(row.closed_at_ms)}</div>
+                      </td>
+                      <td className="amount mono">
+                        <strong><PnlAmount value={row.realized_pnl_usd} /></strong>
+                        {row.funding_usd != null && parseStrictFiniteNumber(row.funding_usd) !== 0 ? (
+                          <div className="muted">
+                            {t('资金费', 'Fund')} <PnlAmount value={row.funding_usd} />
+                          </div>
+                        ) : null}
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr>
+                    <td colSpan={6} className="muted">
+                      {t('该策略暂无已平仓历史记录', 'No closed position history for this instance')}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : null}
+
       {tab === 'executions' ? (
         <div className="panel">
           <div className="table-wrap">
@@ -442,37 +557,55 @@ export default function StrategyDetailPage({
               <thead>
                 <tr>
                   <th>{t('时间', 'Time')}</th>
-                  <th>{t('状态', 'Status')}</th>
+                  <th>{t('类型 / 状态', 'Type / Status')}</th>
                   <th>{t('执行摘要', 'Summary')}</th>
-                  <th>{t('净盈亏', 'Realized PnL')}</th>
+                  <th className="amount">{t('名义金额', 'Notional')}</th>
+                  <th className="amount">{t('手续费', 'Fee PnL')}</th>
+                  <th className="amount">{t('净盈亏', 'Realized PnL')}</th>
                 </tr>
               </thead>
               <tbody>
-                {(liveItem.recent_executions ?? []).length > 0 ? (
-                  (liveItem.recent_executions ?? []).map((ex) => {
+                {executions.length > 0 ? (
+                  executions.map((ex) => {
+                    const kindBadge = classifyExecutionKind(ex, isEn);
+                    const legsList = ex.leg_results ?? ex.legs ?? [];
                     const legsSummary =
-                      ex.leg_results && ex.leg_results.length > 0
-                        ? ex.leg_results
+                      legsList.length > 0
+                        ? legsList
                             .map(
                               (l) =>
-                                `${l.exchange.toUpperCase()} ${l.side.toUpperCase()} @ ${fmtNum(l.avg_fill_price, 4)} (${l.latency_us}µs)`
+                                `${l.exchange.toUpperCase()} ${l.side.toUpperCase()} @ ${fmtNum(l.avg_fill_price, 4)}${l.latency_us ? ` (${l.latency_us}µs)` : ''}`
                             )
                             .join(' · ')
                         : null;
+                    const feeNum = parseStrictFiniteNumber(ex.total_fees_usd);
+                    const signedFee = feeNum === null ? null : -feeNum;
                     return (
                       <tr key={ex.execution_id}>
                         <td className="mono muted">{fmtDateTime(ex.timestamp_ms)}</td>
                         <td>
+                          <span className={kindBadge.tagClass}>{kindBadge.label}</span>{' '}
                           <RecordStatus value={ex.status} />
                         </td>
-                        <td>{ex.summary || legsSummary || ex.strategy}</td>
-                        <td className="mono"><PnlAmount value={ex.realized_pnl_usd} /></td>
+                        <td>
+                          <div>{ex.summary || legsSummary || ex.strategy}</div>
+                          {ex.summary && legsSummary ? (
+                            <div className="mono muted">{legsSummary}</div>
+                          ) : null}
+                        </td>
+                        <td className="amount mono">{fmtUsd(ex.notional_usd)}</td>
+                        <td className="amount mono">
+                          <PnlAmount value={signedFee} />
+                        </td>
+                        <td className="amount mono">
+                          <PnlAmount value={ex.realized_pnl_usd} />
+                        </td>
                       </tr>
                     );
                   })
                 ) : (
                   <tr>
-                    <td colSpan={4} className="muted">
+                    <td colSpan={6} className="muted">
                       {t('该策略暂无近期成交记录', 'No executions recorded for this instance')}
                     </td>
                   </tr>
@@ -490,22 +623,30 @@ export default function StrategyDetailPage({
               <thead>
                 <tr>
                   <th>{t('时间', 'Time')}</th>
-                  <th>{t('路径', 'Route')}</th>
-                  <th>{t('扣费净差价', 'Net Edge')}</th>
+                  <th>{t('路径与摘要', 'Route / Summary')}</th>
+                  <th className="amount">{t('毛差价 / 预估费率', 'Gross / Est. Fee')}</th>
+                  <th className="amount">{t('扣费净差价', 'Net Edge')}</th>
                 </tr>
               </thead>
               <tbody>
-                {(liveItem.recent_candidates ?? []).length > 0 ? (
-                  (liveItem.recent_candidates ?? []).map((cand) => (
+                {candidates.length > 0 ? (
+                  candidates.map((cand) => (
                     <tr key={cand.id || `${cand.route_key}-${cand.detected_at_ms}`}>
                       <td className="mono muted">{fmtDateTime(cand.detected_at_ms)}</td>
-                      <td>{cand.summary || cand.route_key}</td>
-                      <td className="mono">{bpsToPctText(cand.net_edge_bps)}</td>
+                      <td>
+                        <div>{cand.summary || cand.route_key}</div>
+                        {cand.summary ? <div className="mono muted">{cand.route_key}</div> : null}
+                      </td>
+                      <td className="amount mono">
+                        {cand.gross_edge_bps != null ? `${fmtNum(cand.gross_edge_bps, 2)} bps` : '—'} /{' '}
+                        {cand.estimated_fees_bps != null ? `${fmtNum(cand.estimated_fees_bps, 2)} bps` : '—'}
+                      </td>
+                      <td className="amount mono">{bpsToPctText(cand.net_edge_bps)}</td>
                     </tr>
                   ))
                 ) : (
                   <tr>
-                    <td colSpan={3} className="muted">
+                    <td colSpan={4} className="muted">
                       {t('等待实时差价候选信号...', 'Waiting for live candidate spreads...')}
                     </td>
                   </tr>
@@ -517,42 +658,103 @@ export default function StrategyDetailPage({
       ) : null}
 
       {tab === 'orders' ? (
-        <div className="panel">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('时间', 'Updated')}</th>
-                  <th>{t('交易所 / 币对', 'Venue / Pair')}</th>
-                  <th>{t('方向 / 状态', 'Side / Status')}</th>
-                  <th>{t('均价 / 数量', 'Price / Qty')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orders.length > 0 ? (
-                  orders.slice(0, 40).map((o) => (
-                    <tr key={`${o.exchange}-${o.order_id || `${o.symbol}-${o.updated_at_ms}`}`}>
-                      <td className="mono muted">{fmtDateTime(o.updated_at_ms)}</td>
-                      <td className="mono">
-                        {o.exchange.toUpperCase()} · {o.symbol}
-                      </td>
-                      <td className="mono">
-                        {o.side.toUpperCase()} · <span className="tag">{o.status}</span>
-                      </td>
-                      <td className="mono">
-                        ${fmtNum(o.avg_fill_price ?? o.price, 4)} · {o.executed_qty}/{o.orig_qty}
+        <div className="grid-2">
+          <div className="panel">
+            <div className="panel-header">
+              <h3 className="panel-title">
+                {t('交易所真实成交明细', 'Venue Trade Fills')} ({trades.length})
+              </h3>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t('时间', 'Time')}</th>
+                    <th>{t('交易所 / 币对', 'Venue / Pair')}</th>
+                    <th>{t('方向 / 角色', 'Side / Role')}</th>
+                    <th className="amount">{t('均价 / 数量', 'Price / Qty')}</th>
+                    <th className="amount">{t('手续费 / 盈亏', 'Fee / PnL')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {trades.length > 0 ? (
+                    trades.slice(0, 40).map((tr) => (
+                      <tr key={`${tr.exchange}-${tr.trade_id}`}>
+                        <td className="mono muted">{fmtDateTime(tr.timestamp_ms)}</td>
+                        <td className="mono">
+                          {tr.exchange.toUpperCase()} · {tr.symbol}
+                        </td>
+                        <td className="mono">
+                          {tr.side.toUpperCase()}
+                          {tr.role ? <span className="tag" style={{ marginLeft: 6 }}>{tr.role}</span> : null}
+                        </td>
+                        <td className="amount mono">
+                          ${fmtNum(tr.price, 4)} · {trimQuantityZeros(tr.qty)}
+                        </td>
+                        <td className="amount mono">
+                          <div>
+                            {fmtNum(tr.fee ?? 0, 5)} {tr.fee_asset || 'USD'}
+                          </div>
+                          {tr.realized_pnl_usd != null ? (
+                            <div><PnlAmount value={tr.realized_pnl_usd} /></div>
+                          ) : null}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={5} className="muted">
+                        {t('暂无近期交易所成交明细', 'No recent venue trade fills')}
                       </td>
                     </tr>
-                  ))
-                ) : (
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <h3 className="panel-title">
+                {t('交易所委托订单', 'Venue Orders')} ({orders.length})
+              </h3>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
                   <tr>
-                    <td colSpan={4} className="muted">
-                      {t('暂无近期交易所委托记录', 'No recent venue orders')}
-                    </td>
+                    <th>{t('时间', 'Updated')}</th>
+                    <th>{t('交易所 / 币对', 'Venue / Pair')}</th>
+                    <th>{t('方向 / 状态', 'Side / Status')}</th>
+                    <th className="amount">{t('均价 / 数量', 'Price / Qty')}</th>
                   </tr>
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {orders.length > 0 ? (
+                    orders.slice(0, 40).map((o) => (
+                      <tr key={`${o.exchange}-${o.order_id || `${o.symbol}-${o.updated_at_ms}`}`}>
+                        <td className="mono muted">{fmtDateTime(o.updated_at_ms)}</td>
+                        <td className="mono">
+                          {o.exchange.toUpperCase()} · {o.symbol}
+                        </td>
+                        <td className="mono">
+                          {o.side.toUpperCase()} · <span className="tag">{o.status}</span>
+                        </td>
+                        <td className="amount mono">
+                          ${fmtNum(o.avg_fill_price ?? o.price, 4)} · {o.executed_qty}/{o.orig_qty}
+                        </td>
+                      </tr>
+                    ))
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="muted">
+                        {t('暂无近期交易所委托记录', 'No recent venue orders')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : null}

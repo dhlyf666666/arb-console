@@ -191,4 +191,88 @@ describe('交易所账本跳转策略详情', () => {
     fireEvent.click(screen.getByRole('button', { name: /返回交易所账本/ }));
     expect(onBack).toHaveBeenCalledOnce();
   });
+
+  it('实盘策略详情展示平仓胜率、已平仓盈亏、手续费盈亏、在途浮盈与已平仓历史/手续费明细', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      detail: {
+        ...instance,
+        enabled: true,
+        assigned_node_id: 'worker-tyo-01',
+        assigned_region: 'ap-northeast-1',
+        node_online: true,
+        venue_rtts_ms: [['hyperliquid', 12]],
+        candidates_scanned_count: 140,
+        qualified_triggers_count: 24,
+        filled_trades_count: 19,
+        rolled_back_trades_count: 1,
+        closed_trades_count: 17,
+        winning_trades_count: 10,
+        losing_trades_count: 7,
+        win_rate_pct: '58.8',
+        profit_factor: '1.32',
+        closed_pnl_usd: '0.4250',
+        closed_gross_pnl_usd: '0.6800',
+        realized_pnl_usd: '0.4074',
+        cumulative_fees_usd: '0.2726',
+        fee_pnl_usd: '-0.2726',
+        open_positions_count: 1,
+        unrealized_pnl_usd: '0.1150',
+        target_leverage: 3,
+      },
+      strategy_ledger: {
+        open_perp_positions: [position],
+        position_history: [{
+          kind: 'perp',
+          exchange: 'hyperliquid',
+          symbol: 'SOL/USDT',
+          direction: 'LONG',
+          closed_qty: '0.25',
+          notional_usd: '25.00',
+          entry_price: '100.00',
+          exit_price: '101.20',
+          realized_pnl_usd: '0.2850',
+          funding_usd: '0',
+          close_reason: 'TRAILING_STOP',
+          closed_at_ms: 1760000050000,
+        }],
+        executions: [{
+          execution_id: 'exec-close-1',
+          strategy: 'dislocation',
+          summary: 'SOL/USDT Directional Unwind [TRAILING_STOP]',
+          status: 'filled',
+          notional_usd: '25.00',
+          total_fees_usd: '0.0150',
+          realized_pnl_usd: '0.2850',
+          notes: '[CLOSE_DIRECTIONAL:abc:TRAILING_STOP]',
+          timestamp_ms: 1760000050000,
+        }],
+      },
+    })));
+    render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId={instance.instance_id}
+          state={null}
+          apiConfig={apiConfig}
+          onToast={vi.fn()}
+          onRefresh={vi.fn()}
+          onRequestConfirm={vi.fn()}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(await screen.findByText('58.8%')).toBeTruthy();
+    expect(screen.getByText(/10 胜 \/ 7 负 · 已平仓 17 · PF 1.32/)).toBeTruthy();
+    expect(screen.getByText('+$0.4250')).toBeTruthy();
+    expect(screen.getByText('−$0.2726')).toBeTruthy();
+    expect(screen.getByText('+$0.1150')).toBeTruthy();
+    expect(screen.getByText(/HYPERLIQUID 12ms/)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /已平仓历史/ }));
+    expect(screen.getByText('TRAILING_STOP')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('tab', { name: /策略成交回报/ }));
+    expect(screen.getByText('−$0.0150')).toBeTruthy();
+  });
 });

@@ -348,6 +348,7 @@ export function App(): React.ReactElement {
             <PageTabContext value={detailTabs}>
               <StrategyDetailPage
                 instanceId={detail.instanceId}
+                apiConfig={apiConfig}
                 state={deskState}
                 onBack={() => setDetail(null)}
                 onOpenGuide={(arch) => setGuideArch(arch)}

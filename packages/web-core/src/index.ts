@@ -16,4 +16,5 @@ export * from './components/ConsoleToolbar';
 export * from './components/LiveBoard';
 export * from './components/RecordStatus';
 export * from './components/PnlAmount';
+export * from './components/StrategyExecutionOverview';
 export * from './components/StrategyRecordsTable';
