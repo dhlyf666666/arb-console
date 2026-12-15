@@ -209,25 +209,35 @@ export default function StrategyDetailPage({
     hedged_position_id?: string | null;
     also_stop_strategy?: boolean;
   }) => {
+    const alsoStop = Boolean(opts?.also_stop_strategy);
     const scopeText =
       opts?.exchange && opts?.symbol
         ? `${opts.exchange.toUpperCase()} · ${opts.symbol}`
         : `${liveItem.name} (${instanceId})`;
     const ok = await onRequestConfirm({
-      title: t('确认平掉策略关联永续实仓', 'Confirm Closing Strategy Perpetual Positions'),
+      title: alsoStop
+        ? t('确认平仓并停止该策略', 'Confirm Close & Stop Strategy')
+        : t('确认平掉策略关联永续实仓', 'Confirm Closing Strategy Perpetual Positions'),
       subject: {
         label: t('平仓目标范围', 'Target Scope'),
         value: scopeText,
       },
-      message: t(
-        '将暂停该策略的新单并请求平仓。指令按策略范围执行，可能涉及对冲两腿，无法限定单个账户、方向或数量。',
-        'This pauses new orders and requests a strategy unwind. Both legs may be affected. The request cannot target one account, side or quantity.'
-      ),
+      message: alsoStop
+        ? t(
+            '系统将立即冻结新开仓、撤销关联挂单并强制平掉全部在途实仓（含单腿持仓），待交易所确认仓位与挂单归零后自动停用策略。',
+            'Freezes new orders, cancels resting orders, force-closes all open positions (including single-leg positions), and stops the strategy only after the exchange confirms flat.'
+          )
+        : t(
+            '将立即暂停新开仓、撤销关联挂单并强制平掉目标范围实仓（含单腿持仓），待交易所核验归零后返回确认。',
+            'Pauses new orders, cancels resting orders, force-closes scoped positions (including single-leg positions), and waits for exchange flat verification.'
+          ),
       consequence: t(
         '注意：若仅平掉永续腿而未同步处理对应现货多头库存，将产生单边方向性敞口，请视需要配合「卖出现货库存」。',
         'Closing perpetual hedges without selling paired spot inventory leaves directional spot exposure.'
       ),
-      confirmLabel: t('确认平掉永续实仓', 'Close Strategy Perps'),
+      confirmLabel: alsoStop
+        ? t('确认平仓并停用', 'Close & Stop Strategy')
+        : t('确认平掉永续实仓', 'Close Strategy Perps'),
       danger: true,
     });
     if (!ok) return;
@@ -235,7 +245,18 @@ export default function StrategyDetailPage({
     setBusy(true);
     try {
       const { close_report: report } = await adminApiFetch<{
-        close_report?: { delegated_to_worker: boolean; target_worker_node_id?: string | null; total_closed: number; errors: string[] };
+        close_report?: {
+          delegated_to_worker: boolean;
+          target_worker_node_id?: string | null;
+          worker_ack_received?: boolean;
+          verified_flat?: boolean;
+          strategy_stopped?: boolean;
+          remaining_open_positions?: number;
+          remaining_open_orders?: number;
+          canceled_orders_count?: number;
+          total_closed: number;
+          errors: string[];
+        };
       }>(
         apiConfig,
         `/api/admin/instances/${encodeURIComponent(instanceId)}/close-positions`,
@@ -245,22 +266,47 @@ export default function StrategyDetailPage({
             exchange: opts?.exchange ?? null,
             symbol: opts?.symbol ?? null,
             hedged_position_id: opts?.hedged_position_id ?? null,
-            also_stop_strategy: Boolean(opts?.also_stop_strategy),
+            also_stop_strategy: alsoStop,
           }),
         }
       );
-      // 接收指令、节点执行和交易所持仓归零是三个独立状态。
-      if (!report || report.errors?.length) {
-        onToast(t('平仓结果未确认，请核对交易所账本', 'Close unconfirmed. Check the exchange ledger.'), true);
-      } else if (report.delegated_to_worker) {
-        const message = report.target_worker_node_id
-          ? t('已下发平仓指令，成交待交易所账本确认', 'Close requested. Verify fills in the ledger.')
-          : t('平仓指令等待执行节点接收，请勿重复提交', 'Close queued for a worker. Do not resubmit.');
-        onToast(message);
-      } else if (report.total_closed > 0) {
-        onToast(t('策略已处理平仓请求，请核对交易所账本', 'Request processed. Verify the exchange ledger.'));
+      // 仅在交易所权威核验持仓与挂单均已归零（verified_flat）后才提示操作成功。
+      const firstErr = report?.errors?.find((e) => Boolean(e && e.trim()));
+      const verifiedFlat = Boolean(report?.verified_flat);
+      if (alsoStop) {
+        if (verifiedFlat && report?.strategy_stopped) {
+          onToast(
+            t(
+              '交易所已确认仓位与挂单清空，策略已安全停用',
+              'Exchange confirmed flat (0 positions & orders). Strategy stopped.'
+            )
+          );
+        } else {
+          onToast(
+            firstErr ||
+              t(
+                '已暂停新开仓，但交易所尚未确认完全平仓，策略保持只平不开，请核对账本或重试',
+                'New orders paused, but exchange flat state is unconfirmed. Strategy kept in close-only mode.'
+              ),
+            true
+          );
+        }
+      } else if (verifiedFlat) {
+        onToast(
+          t(
+            '交易所已确认该策略关联实仓与挂单全部清空',
+            'Exchange confirmed strategy positions and resting orders are flat.'
+          )
+        );
       } else {
-        onToast(t('未确认任何仓位平仓，请核对交易所账本', 'No closures confirmed. Check the ledger.'), true);
+        onToast(
+          firstErr ||
+            t(
+              '已暂停新开仓，但交易所平仓结果尚未确认归零，请核对交易所账本',
+              'New orders paused, but exchange flat confirmation failed. Check the exchange ledger.'
+            ),
+          true
+        );
       }
       onRefresh();
       await loadRuntime();
@@ -384,6 +430,17 @@ export default function StrategyDetailPage({
               ? t('恢复开新单', 'Resume New Orders')
               : t('暂停开新单 (仅平仓)', 'Pause New Orders')}
           </button>
+          {liveItem.enabled ? (
+            <button
+              id="btn-detail-close-and-stop"
+              type="button"
+              className="btn btn-xs btn-danger"
+              disabled={busy}
+              onClick={() => handleClosePositions({ also_stop_strategy: true })}
+            >
+              {t('平仓并停止策略', 'Close & Stop Strategy')}
+            </button>
+          ) : null}
           <button
             type="button"
             className="btn btn-xs btn-danger"

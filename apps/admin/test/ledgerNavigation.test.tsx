@@ -243,7 +243,7 @@ describe('交易所账本跳转策略详情', () => {
           notional_usd: '25.00',
           total_fees_usd: '0.0150',
           realized_pnl_usd: '0.2850',
-          notes: '[CLOSE_DIRECTIONAL:abc:TRAILING_STOP]',
+          notes: '[node:worker-tyo-prod-01] [CLOSE_DIRECTIONAL:abc:TRAILING_STOP]',
           timestamp_ms: 1760000050000,
         }],
       },
@@ -274,5 +274,90 @@ describe('交易所账本跳转策略详情', () => {
 
     fireEvent.click(screen.getByRole('tab', { name: /策略成交回报/ }));
     expect(screen.getByText('−$0.0150')).toBeTruthy();
+    expect(screen.getByText('平仓')).toBeTruthy();
+  });
+
+  it('平仓并停止策略按钮仅在交易所确认空仓且停用后显示成功，未确认时 Fail-Closed 报错', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/close-positions')) {
+        const body = JSON.parse(String(init?.body || '{}'));
+        expect(body.also_stop_strategy).toBe(true);
+        return Response.json({
+          ok: true,
+          close_report: {
+            delegated_to_worker: true,
+            target_worker_node_id: 'worker-tyo-prod-01',
+            worker_ack_received: true,
+            verified_flat: true,
+            strategy_stopped: true,
+            total_closed: 1,
+            errors: [],
+          },
+        });
+      }
+      return Response.json({
+        detail: { ...instance, enabled: true },
+        strategy_ledger: { open_perp_positions: [position] },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const onToast = vi.fn();
+    const onRequestConfirm = vi.fn(async () => true);
+
+    render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId={instance.instance_id}
+          state={null}
+          apiConfig={apiConfig}
+          onToast={onToast}
+          onRefresh={vi.fn()}
+          onRequestConfirm={onRequestConfirm}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+
+    const closeAndStopBtn = await screen.findByRole('button', { name: '平仓并停止策略' });
+    fireEvent.click(closeAndStopBtn);
+    await waitFor(() =>
+      expect(onToast).toHaveBeenCalledWith('交易所已确认仓位与挂单清空，策略已安全停用')
+    );
+
+    // 交易所未确认空仓时必须按错误提示，绝不误报成功
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        if (String(input).endsWith('/close-positions')) {
+          return Response.json({
+            ok: true,
+            close_report: {
+              delegated_to_worker: true,
+              target_worker_node_id: 'worker-tyo-prod-01',
+              worker_ack_received: true,
+              verified_flat: false,
+              strategy_stopped: false,
+              remaining_open_positions: 1,
+              total_closed: 0,
+              errors: ['交易所账本核验仍有未清空头寸或挂单（剩余实仓 1 笔 / 活跃挂单 0 笔）'],
+            },
+          });
+        }
+        return Response.json({
+          detail: { ...instance, enabled: true },
+          strategy_ledger: { open_perp_positions: [position] },
+        });
+      })
+    );
+    onToast.mockClear();
+    fireEvent.click(closeAndStopBtn);
+    await waitFor(() =>
+      expect(onToast).toHaveBeenCalledWith(
+        '交易所账本核验仍有未清空头寸或挂单（剩余实仓 1 笔 / 活跃挂单 0 笔）',
+        true
+      )
+    );
   });
 });

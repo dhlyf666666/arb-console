@@ -48,9 +48,9 @@ export function classifyExecutionKind(exec: ExecutionReport, isEn: boolean): Exe
   const legs = exec.leg_results ?? exec.legs ?? [];
   const allRollbackLegs = legs.length > 0 && legs.every((leg) => Boolean(leg.is_rollback));
   const isClose =
-    notes.startsWith('[CLOSE_DIRECTIONAL:') ||
-    notes.startsWith('[CLOSE_POSITION') ||
-    notes.startsWith('[UNWIND') ||
+    notes.includes('[CLOSE_DIRECTIONAL:') ||
+    notes.includes('[CLOSE_POSITION') ||
+    notes.includes('[UNWIND') ||
     summary.includes('Unwind') ||
     allRollbackLegs;
   if (isClose) {
