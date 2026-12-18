@@ -200,6 +200,10 @@ export interface StrategyInstance {
   stage: InstanceLifecycleStage;
   enabled: boolean;
   pause_new_orders?: boolean;
+  approved_model_hash?: string | null;
+  approved_cost_model_version?: string | null;
+  validation_report_id?: string | null;
+  model_expires_at_ms?: number | null;
   allocated_capital_usd: string | number;
   account_ids: string[];
   primary_account_id?: string | null;

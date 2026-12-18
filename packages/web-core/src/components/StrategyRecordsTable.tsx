@@ -574,17 +574,19 @@ function CandidatesTable({
               ) : null}
               <td>{row.summary || '—'}</td>
               <td className="mono" style={RIGHT_ALIGN}>
-                <div>{fmtNum(row.gross_edge_bps, 2)} bps</div>
-                <div className="muted" style={SUB_STYLE}>{fmtNum(row.estimated_fees_bps, 2)} bps</div>
+                <div>{fmtNum(row.raw_spread_bps, 2)} bps</div>
+                <div className="muted" style={SUB_STYLE}>{fmtNum(row.estimated_cost_bps, 2)} bps</div>
               </td>
               <td className="mono" style={RIGHT_ALIGN}>
-                <div>{fmtNum(row.net_edge_bps, 2)} bps</div>
+                <div>{fmtNum(row.edge_estimate?.mean_net_bps ?? row.factor_score_bps, 2)} bps</div>
                 <div className="muted" style={SUB_STYLE}>≥ {fmtNum(row.threshold, 2)} bps</div>
               </td>
               <td className="mono" style={RIGHT_ALIGN}>
                 <div><RecordStatus value={row.status} /></div>
                 <div className="muted" style={{ ...SUB_STYLE, marginTop: 2 }}>
-                  {fmtUsd(row.expected_profit_usd, 4)}
+                  {row.edge_estimate
+                    ? `${fmtUsd(row.calibrated_ev_usd ?? 0, 4)} (${row.edge_estimate.model_id})`
+                    : t('未校准因子', 'Uncalibrated')}
                 </div>
               </td>
             </tr>

@@ -75,7 +75,7 @@ export default function DecayPage({
                     <td className="mono">
                       <strong>{sp.symbol}</strong> · {sp.route_key}
                     </td>
-                    <td className="mono">{fmtNum(sp.initial_net_edge_bps, 2)} bps</td>
+                    <td className="mono">{fmtNum(sp.initial_factor_score_bps, 2)} bps</td>
                     <td className="mono">
                       <span className={sp.survived_50ms ? 'pos' : 'warn-text'}>
                         {fmtNum(sp.edge_after_50ms_bps, 2)} bps

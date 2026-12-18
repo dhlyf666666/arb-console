@@ -300,6 +300,7 @@ export type OrderDeliveryCertainty =
 export interface ExecutionLegResult {
   leg_index?: number;
   exchange: ExchangeId;
+  account_id?: string | null;
   symbol: string;
   instrument: InstrumentType;
   side: 'buy' | 'sell' | string;
@@ -308,6 +309,7 @@ export interface ExecutionLegResult {
   avg_fill_price: string | number;
   fee_usd?: string | number;
   fee_in_base_qty?: string | number;
+  quote_to_usd_fx?: string | number | null;
   success?: boolean;
   is_rollback?: boolean;
   certainty?: OrderDeliveryCertainty;
@@ -316,16 +318,72 @@ export interface ExecutionLegResult {
   latency_us?: number;
 }
 
+export type DataFidelity = 'raw_l2' | 'feature_only' | 'synthetic';
+
+export type ExecutionRole = 'entry' | 'exit' | 'rollback' | 'atomic';
+
+export interface EdgeEstimate {
+  opportunity_id: string;
+  algorithm: string;
+  symbol: string;
+  venues: ExchangeId[];
+  calibrated_notional_usd: string | number;
+  max_notional_usd: string | number;
+  feature_snapshot_hash: string;
+  model_id: string;
+  model_hash: string;
+  cost_model_version: string;
+  data_fidelity: DataFidelity;
+  created_at_ms: number;
+  decision_ts_ms: number;
+  recv_ts_ms: number;
+  valid_until_ms: number;
+  horizon_ms: number;
+  mean_net_bps: string | number;
+  lower_net_bps: string | number;
+  p_win: string | number;
+  sample_n: number;
+  independent_clusters: number;
+  regime_tag?: string | null;
+}
+
+export interface ArchivedInstanceHistorySummary {
+  instance_id: string;
+  executions_count: number;
+  realized_pnl_usd: string | number;
+  total_fees_usd: string | number;
+}
+
+export interface HistoryCutoverManifest {
+  schema_version: number;
+  history_cutover_ts_ms: number;
+  archived_executions_count: number;
+  archived_opportunities_count: number;
+  archived_executions_net_pnl_usd: string | number;
+  archived_executions_fees_usd: string | number;
+  archived_exchange_30d_net_pnl_usd?: string | number | null;
+  executions_backup_table: string;
+  executions_migrated_table: string;
+  opportunities_backup_table: string;
+  executions_backup_sha256: string;
+  opportunities_backup_sha256: string;
+  instance_summaries: ArchivedInstanceHistorySummary[];
+}
+
 export interface ExecutionReport {
+  schema_version?: number;
   execution_instance_id?: string | null;
   execution_id: string;
   opportunity_id?: string;
+  round_trip_id?: string | null;
+  execution_role?: ExecutionRole;
+  cost_model_version?: string | null;
   strategy: string;
   symbol?: string;
   summary?: string;
   status: 'filled' | 'rolled_back' | 'rollback_failed' | 'rejected_by_risk' | string;
   notional_usd?: string | number;
-  expected_profit_usd?: string | number;
+  calibrated_ev_usd?: string | number | null;
   realized_pnl_usd?: string | number;
   total_fees_usd?: string | number;
   legs?: ExecutionLegResult[];
@@ -349,6 +407,7 @@ export interface PlannedLeg {
 }
 
 export interface ArbitrageOpportunity {
+  schema_version?: number;
   id: string;
   detected_at_ms: number;
   strategy: string;
@@ -356,11 +415,12 @@ export interface ArbitrageOpportunity {
   symbol?: string;
   route_key: string;
   summary?: string;
-  gross_edge_bps?: string | number;
-  estimated_fees_bps?: string | number;
-  net_edge_bps: string | number;
+  raw_spread_bps?: string | number;
+  estimated_cost_bps?: string | number;
+  factor_score_bps: string | number;
+  edge_estimate?: EdgeEstimate | null;
   notional_usd?: string | number;
-  expected_profit_usd: string | number;
+  calibrated_ev_usd?: string | number | null;
   annualized_yield_pct?: string | number | null;
   legs?: PlannedLeg[];
 }
@@ -539,9 +599,9 @@ export interface AlgorithmOpportunityStat {
   archetype_key?: StrategyArchetype;
   opportunities_count: number;
   share_pct?: string | number;
-  avg_net_edge_bps?: string | number;
-  max_net_edge_bps?: string | number;
-  cumulative_expected_profit_usd?: string | number;
+  avg_factor_score_bps?: string | number;
+  max_factor_score_bps?: string | number;
+  cumulative_calibrated_ev_usd?: string | number;
   unique_symbols_count?: number;
   top_symbol?: string | null;
   last_route_key?: string | null;
@@ -586,7 +646,7 @@ export interface AlphaDecaySample {
   opportunity_id: string;
   symbol: string;
   route_key: string;
-  initial_net_edge_bps: string | number;
+  initial_factor_score_bps: string | number;
   edge_after_50ms_bps: string | number;
   edge_after_150ms_bps: string | number;
   survived_50ms: boolean;
@@ -845,6 +905,7 @@ export interface SharedTelemetryStateView {
   cluster?: ClusterRuntimeView;
   subscriptions?: SubscriptionPlanView;
   quant_feature_store?: FeatureStoreStatusView;
+  history_cutover?: HistoryCutoverManifest | null;
 }
 
 export interface StrategyRecordsPayload {

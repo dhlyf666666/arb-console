@@ -695,10 +695,12 @@ export default function StrategyDetailPage({
                         {cand.summary ? <div className="mono muted">{cand.route_key}</div> : null}
                       </td>
                       <td className="amount mono">
-                        {cand.gross_edge_bps != null ? `${fmtNum(cand.gross_edge_bps, 2)} bps` : '—'} /{' '}
-                        {cand.estimated_fees_bps != null ? `${fmtNum(cand.estimated_fees_bps, 2)} bps` : '—'}
+                        {cand.raw_spread_bps != null ? `${fmtNum(cand.raw_spread_bps, 2)} bps` : '—'} /{' '}
+                        {cand.estimated_cost_bps != null ? `${fmtNum(cand.estimated_cost_bps, 2)} bps` : '—'}
                       </td>
-                      <td className="amount mono">{bpsToPctText(cand.net_edge_bps)}</td>
+                      <td className="amount mono">
+                        {bpsToPctText(cand.edge_estimate?.mean_net_bps ?? cand.factor_score_bps)}
+                      </td>
                     </tr>
                   ))
                 ) : (

@@ -32,8 +32,8 @@ export default function LeaderboardPage({
               <th>#</th>
               <th>{t('细分算法', 'Algorithm')}</th>
               <th>{t('信号次数 / 占比', 'Signals / Share')}</th>
-              <th>{t('平均净差价', 'Avg Edge')}</th>
-              <th>{t('累计理论收益', 'Cum. Est. Profit')}</th>
+              <th>{t('平均因子分', 'Avg Factor Score')}</th>
+              <th>{t('累计校准期望', 'Cum. Calibrated EV')}</th>
             </tr>
           </thead>
           <tbody id="algo-leaderboard-tbody">
@@ -50,8 +50,8 @@ export default function LeaderboardPage({
                   <td className="mono">
                     {r.opportunities_count} ({fmtNum(r.share_pct ?? 0, 1)}%)
                   </td>
-                  <td className="mono">{bpsToPctText(r.avg_net_edge_bps)}</td>
-                  <td className="mono pos">{fmtUsd(r.cumulative_expected_profit_usd ?? 0, 4)}</td>
+                  <td className="mono">{bpsToPctText(r.avg_factor_score_bps)}</td>
+                  <td className="mono pos">{fmtUsd(r.cumulative_calibrated_ev_usd ?? 0, 4)}</td>
                 </tr>
               );
             })}

@@ -2,119 +2,226 @@
 
 # ArbitrageOS · `arb-console`
 
-**Physically Separated Enterprise Fleet Governance (`@arb/admin`) & Zero-Privilege Observation Desk (`@arb/desk`)**  
-*物理双端隔离的企业级量化治理控制台与零特权实时观察台*
+**Physically Separated Enterprise Fleet Governance (`@arb/admin`) & Zero-Privilege Observation Desk (`@arb/desk`)**
 
 [![arb-console-ci](https://github.com/dhlyf666666/arb-console/actions/workflows/ci.yml/badge.svg)](https://github.com/dhlyf666666/arb-console/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-1.0.0-1d4ed8)
-![Stack](https://img.shields.io/badge/React_19_+_TypeScript_+_Vite-3178C6)
+![React](https://img.shields.io/badge/React_19_+_TypeScript_5.7-3178C6)
+![Bundler](https://img.shields.io/badge/Vite_6.2_+_Vitest_3-7c3aed)
 ![Security](https://img.shields.io/badge/auth-Passkey_ES256_+_TOTP-0f766e)
-![Audit](https://img.shields.io/badge/bundle_audit-zero--admin_desk_verified-4f46e5)
-![Vercel](https://img.shields.io/badge/deploy-Vercel_Monorepo-111827)
+![Bundle Audit](https://img.shields.io/badge/desk_bundle-zero--admin_verified-4f46e5)
+![License](https://img.shields.io/badge/license-MIT-15803d)
 
-**[English](#-english-documentation)** · **[简体中文](#-中文文档)** · **[Dual-SPA Isolation](#dual-spa-physical-isolation)** · **[Bundle Audit](#reproducible-verification--bundle-audit)** · **[Core Engine (`arb-engine`)](https://github.com/dhlyf666666/arb-engine)**
+**English** · **[简体中文](./README.zh-CN.md)** · **[Core Engine (`arb-engine`)](https://github.com/dhlyf666666/arb-engine)**
 
 </div>
 
 ---
 
-## 🌐 English Documentation
+## Table of Contents
 
-### Why Physical Dual-SPA Separation?
-
-Most trading frontends hide administrative controls behind `if (user.isAdmin)` inside a single JavaScript bundle — exposing internal `/api/admin/*` endpoints, vault workflows, and mutation schemas to every read-only browser session.
-
-**`arb-console`** enforces **physical build-time and gateway-level separation** across a pure TypeScript + React 19 + Vite monorepo:
-
-- **`@arb/admin` (`apps/admin`)** — Full enterprise governance SPA speaking exclusively to `arb-control-plane (:8080)` with **ES256 WebAuthn Passkeys + RFC 6238 TOTP**, 4-role RBAC, CAS optimistic locking, hardware-confirmed Kill-Switch circuit breaker, fleet shard draining/pinning, and RCU TOML config rollback.
-- **`@arb/desk` (`apps/desk`)** — **Physically read-only** real-time observation desk speaking exclusively to `arb-desk-api (:8081)` over `DeskPublicReadModel`. Its compiled production bundle (`apps/desk/dist/assets/*.js`) is deterministically audited in CI to contain **zero `/api/admin` routes, zero mutation handlers, zero vault modals, and zero `?desk_api=` origin-hijack vectors**.
-- **`@arb/web-core` (`packages/web-core`)** — Zero-privilege shared foundation: Apple HIG semantic design tokens (Light/Dark parity), bilingual EN/ZH i18n, **`BigInt` fixed-point dual-leg reconciliation math** (zero IEEE-754 float drift), WebAuthn codecs, strategy specifications, and records grouping engine.
+1. [Overview & Threat Model](#1-overview--threat-model)
+2. [Architecture, Tech Stack & Package Matrix](#2-architecture-tech-stack--package-matrix)
+3. [Feature & Privilege Matrix (`@arb/admin` vs `@arb/desk`)](#3-feature--privilege-matrix-arbadmin-vs-arbdesk)
+4. [Precision Arithmetic, Real-Time WS & Fail-Closed UI Engineering](#4-precision-arithmetic-real-time-ws--fail-closed-ui-engineering)
+5. [Repository Directory Structure](#5-repository-directory-structure)
+6. [Local Development & Runtime Configuration](#6-local-development--runtime-configuration)
+7. [Reproducible Verification & Zero-Admin Bundle Audit](#7-reproducible-verification--zero-admin-bundle-audit)
+8. [Vercel Dual-Project Monorepo Deployment](#8-vercel-dual-project-monorepo-deployment)
+9. [Contributing Guidelines](#9-contributing-guidelines)
+10. [License](#10-license)
 
 ---
 
-### Dual-SPA Physical Isolation
+## 1. Overview & Threat Model
+
+**`arb-console`** is the pure-TypeScript frontend monorepo for ArbitrageOS. Instead of shipping a single SPA that hides privileged trading and vault controls behind `if (user.isAdmin)` UI toggles — which leaks `/api/admin/*` endpoints, mutation payloads, and credential workflows into every observer's browser bundle — `arb-console` enforces **physical build-time and gateway-level privilege separation**:
+
+- **`@arb/admin` (`apps/admin`)** is the full enterprise governance console, connecting exclusively to `arb-control-plane (:8080)` over authenticated HTTPS/WSS with **ES256 WebAuthn Passkeys + RFC 6238 TOTP**, 4-role RBAC, CAS optimistic locking, and hardware-confirmed Kill-Switch controls.
+- **`@arb/desk` (`apps/desk`)** is a **physically read-only** observation desk, connecting exclusively to the read-only gateway `arb-desk-api (:8081)` consuming `DeskPublicReadModel`. CI deterministically audits both `apps/desk/src` and the compiled production JS bundle (`apps/desk/dist/assets/*.js`) to prove **zero `/api/admin` routes, zero vault modals, zero mutation handlers, and zero `?desk_api=` URL-hijack vectors**.
+- **`@arb/web-core` (`packages/web-core`)** is a strictly zero-privilege shared library containing Apple HIG design tokens (Light/Dark parity), EN/ZH i18n, WebAuthn codecs, `BigInt` fixed-point dual-leg reconciliation arithmetic, strategy metadata specifications, and the records grouping engine.
+
+---
+
+## 2. Architecture, Tech Stack & Package Matrix
+
+### 2.1 Physical Dual-SPA Separation & Build-Time Audit Flow
 
 ```mermaid
 flowchart LR
-    CORE["@arb/web-core (packages/web-core)\nApple HIG Tokens · EN/ZH i18n · BigInt Math\nStrategy Specs (Zero Admin APIs)"]
-    ADMIN["@arb/admin (apps/admin)\nEnterprise Governance SPA\nPasskey ES256 · TOTP · RBAC · Vault"]
-    DESK["@arb/desk (apps/desk)\nPhysically Read-Only Desk SPA\nZero Admin Routes in dist/*.js"]
-    CP["arb-control-plane (:8080)\nRBAC · Vault · Fleet Lease · Kill-Switch"]
+    CORE["@arb/web-core (packages/web-core)\nApple HIG Tokens · EN/ZH i18n\nBigInt Math · Strategy Specs\n(Zero Admin APIs)"]
+    ADMIN["@arb/admin (apps/admin :3000)\nEnterprise Governance SPA\nPasskey ES256 · TOTP · RBAC · Vault"]
+    DESK["@arb/desk (apps/desk :3001)\nPhysically Read-Only Desk SPA\nCompiled dist/*.js Audited in CI"]
+    RC["scripts/write-runtime-config.mjs\nGenerates dist/runtime-config.js\n(no-store · readOnly: true on Desk)"]
+    CP["arb-control-plane (:8080)\nVault · RBAC · Fleet Lease · Kill-Switch"]
     DGW["arb-desk-api (:8081)\nRead-Only DeskPublicReadModel"]
 
     CORE --> ADMIN
     CORE --> DESK
+    ADMIN --> RC
+    DESK --> RC
     ADMIN -- "HTTPS / WSS (Authenticated Governance)" --> CP
     DESK -- "HTTPS / WSS (Read-Only Telemetry)" --> DGW
 ```
 
-#### Workspace & Production Topology
+### 2.2 Workspace Package & Production Matrix
 
-| Package Path | Package | Responsibility | Backend Gateway | Production URL |
-| --- | --- | --- | --- | --- |
-| `packages/web-core` | `@arb/web-core` | Zero-privilege shared core: Apple HIG tokens, EN/ZH i18n, WebAuthn codecs, `BigInt` exact dual-leg reconciliation math, strategy metadata & records grouping | None (pure frontend) | Statically bundled into both SPAs |
-| `apps/admin` | `@arb/admin` | Enterprise fleet & risk governance console (RBAC, Passkey + TOTP, credential vault, strategy lifecycle, CAS config & Kill-Switch) | `arb-control-plane` (`:8080`) | https://arb-admin-virid.vercel.app |
-| `apps/desk` | `@arb/desk` | **Physically read-only** observation desk (live NAV waterfall, dual-leg exposure & 6-venue ledger reconciliation, signal decay & latency quantiles) | `arb-desk-api` (`:8081`) | https://arb-desk-cyan.vercel.app |
+| Package Path | Package Name | Responsibility | Backend Gateway | Production URL |
+| --- | --- | --- | :---: | --- |
+| `packages/web-core` | `@arb/web-core` | Zero-privilege shared foundation: Apple HIG tokens, EN/ZH i18n, WebAuthn codecs, `BigInt` dual-leg math, strategy specs & records grouping | None (pure frontend) | Statically inlined into both SPAs |
+| `apps/admin` | `@arb/admin` | Enterprise governance SPA (RBAC, Passkey + TOTP, Vault, strategy lifecycle, CAS rules, fleet drain/pinning, Kill-Switch) | `arb-control-plane` (`:8080`) | https://arb-admin-virid.vercel.app |
+| `apps/desk` | `@arb/desk` | **Physically read-only** observation desk (live NAV waterfall, dual-leg exposure, 6-venue ledger reconciliation, decay & latency quantiles) | `arb-desk-api` (`:8081`) | https://arb-desk-cyan.vercel.app |
+
+### 2.3 Technology Stack
+
+| Layer | Technology | Version | Purpose |
+| --- | --- | :---: | --- |
+| UI Framework | React + React DOM | `19.0` | Concurrent rendering with strict TypeScript types |
+| Language | TypeScript | `5.7` | Shared `tsconfig.base.json`, strict type-checked builds (`tsc --noEmit`) |
+| Bundler | Vite | `6.2` | Fast HMR dev servers (`:3000` / `:3001`) and tree-shaken production builds |
+| State Store | Zustand | `5.0` | Lightweight atomic slice stores with `requestAnimationFrame` WS batching |
+| Virtualization | `@tanstack/react-virtual` | `3.13` | 60 FPS bounded-container virtualization for 400+ orderbook & blotter rows |
+| Testing & Audit | Vitest + Testing Library + jsdom | `3.x` | Contract suites (49 admin tests) + compiled `dist/` bundle isolation audit (16 desk tests) |
 
 ---
 
-### Frontend Engineering Highlights
+## 3. Feature & Privilege Matrix (`@arb/admin` vs `@arb/desk`)
 
-| Capability | Design Guarantee |
-| --- | --- |
-| **Fail-Closed Real-Time Telemetry** | Multi-slice `_partial` WebSocket frames are coalesced per `requestAnimationFrame` with monotonic sequence guards and a **`6,000ms` staleness watchdog** — degraded or frozen streams immediately surface Fail-Closed warnings instead of rendering stale positions as healthy. |
-| **`BigInt` Fixed-Point Reconciliation** | Spot/Perp dual-leg net exposure, liquidation distance pinning, and realized cash ledger totals are computed in exact `BigInt` fixed-point arithmetic — eliminating JavaScript floating-point rounding drift. |
-| **Zero-Token `localStorage` Hygiene** | Zero bearer tokens persisted in `localStorage`; switching API origins immediately purges active session state; strict `CSP`, `HSTS`, `X-Frame-Options: DENY`, and `Cache-Control: no-store` runtime config headers enforced on production deployments. |
-| **60 FPS Virtualized Tables** | Bounded-container virtualization (`DeskVirtualTableBody`) smoothly renders 400+ live orderbook, position, and execution blotter rows without DOM bloat. |
+| Capability | `@arb/admin` | `@arb/desk` | Security / Isolation Note |
+| --- | :---: | :---: | --- |
+| Live NAV, Execution Mode (`PAPER`/`LIVE`) & HLP Vault Telemetry | Yes | Yes | Read-only `DeskPublicReadModel` on Desk |
+| 6-Venue Exchange Ledger & Dual-Leg Exposure Reconciliation | Yes | Yes | Computed with exact `BigInt` fixed-point arithmetic |
+| 7-Dimension Strategy Records Blotter & Cross-Page Search | Yes | Yes | Single-leg attribution, hedged pairs, spot balances |
+| Signal Decay (`50ms`), Win-Rate & Fee Attribution Views | Yes | Yes | Fail-Closed empty state when zero closed samples exist |
+| 400+ Row Virtualized Orderbooks & Blotter Tables | Yes | Yes | `DeskVirtualTableBody` bounded scroll container |
+| ES256 WebAuthn Passkey + RFC 6238 TOTP Authentication | Yes | Desk TOTP Only | Zero tokens in `localStorage`; session wiped on origin switch |
+| Exchange API Credential Vault & Masked Secret Governance | Yes | **Physically Absent** | Zero vault components or handlers in `@arb/desk` bundle |
+| Global Kill-Switch Circuit Breaker (`Trip` / `Reset`) | Yes | **Physically Absent** | Confirmed via `ConfirmActionModal` on Admin |
+| CAS Strategy / Account / Rule Upsert & Toggle | Yes | **Physically Absent** | Optimistic version concurrency control on Admin |
+| Close Position & Stop Strategy (Fail-Closed Exchange Confirm) | Yes | **Physically Absent** | Displays success only after authoritative flat confirmation |
+| Worker Fleet Shard Drain, Region Affinity Pinning & Policy | Yes | **Physically Absent** | Control-plane governance only |
+| RCU TOML Config Editor / Rollback & Parquet Backtest Runner | Yes | **Physically Absent** | Zero `/api/admin/*` strings in `@arb/desk` `dist/assets/*.js` |
 
 ---
 
-### Reproducible Verification & Bundle Audit
+## 4. Precision Arithmetic, Real-Time WS & Fail-Closed UI Engineering
 
-All 4 deterministic gates mirror [`.github/workflows/ci.yml`](.github/workflows/ci.yml) (requires Node.js `>= 22`):
+- **`BigInt` Fixed-Point Dual-Leg Reconciliation (`packages/web-core`)**: Spot and perpetual leg deltas, net exposure, realized ledger sums, and negative liquidation-distance pinning are computed with exact `BigInt` scaled integers — eliminating IEEE-754 floating-point drift on high-precision crypto quantities.
+- **Multi-Slice `requestAnimationFrame` WS Coalescing**: View-scoped WebSocket updates (`{ op: "subscribe", view }`) arriving as multiple distinct `_partial` slices within a single `16ms` frame are merged losslessly rather than overwritten, protected by a monotonic snapshot sequence guard.
+- **Fail-Closed `6,000ms` Staleness Watchdog**: If the WebSocket stream stalls beyond `6,000ms` or risk status is unsynced, the UI immediately surfaces degraded/unsynced indicators rather than displaying frozen positions or stale depeg shields as healthy.
+- **Origin-Hijack & Session-Hygiene Controls**:
+  - Strictly ignores `?desk_api=` URL query-parameter injection and validates API origin URLs before connecting.
+  - Persists **zero** bearer tokens in `localStorage` and wipes active session state immediately upon switching API origins.
+  - Ships strict HTTP security headers (`HSTS`, `CSP`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`) and `Cache-Control: no-store` on `runtime-config.js` via `vercel.json`.
+- **Apple HIG Bilingual Design System**: Semantic Light/Dark CSS tokens, crisp tabular numerals for financial grids, and complete English / 简体中文 i18n parity.
 
-#### Gate 1 — Monorepo Install & Dual Production Builds
+---
+
+## 5. Repository Directory Structure
+
+```text
+arb-console/
+├── package.json                       # npm workspace root (scripts: test, build)
+├── pnpm-workspace.yaml                # Workspace package declarations
+├── tsconfig.base.json                 # Shared strict TypeScript compiler config
+├── .github/workflows/ci.yml           # Secret guard + dual builds + 49 admin & 16 desk bundle-audit tests
+├── packages/
+│   └── web-core/                      # @arb/web-core — Zero-privilege shared foundation
+│       └── src/
+│           ├── types/                 # Shared public domain DTO types (zero admin mutation types)
+│           ├── config/                # Strategy metadata specs & formatting constants
+│           ├── utils/                 # BigInt dual-leg reconciliation math, WebAuthn codecs, formatters
+│           ├── styles/                # Apple HIG Light/Dark semantic design tokens
+│           ├── i18n/                  # Complete English & Simplified Chinese translation catalogs
+│           └── components/            # Shared read-only UI primitives & records grouping views
+└── apps/
+    ├── admin/                         # @arb/admin — Enterprise Governance SPA (:3000 -> :8080)
+    │   ├── .env.example               # Local Admin API origin template
+    │   ├── vite.config.ts             # Vite build & Vitest configuration
+    │   ├── vercel.json                # Production CSP / HSTS / no-store headers & SPA rewrites
+    │   ├── scripts/write-runtime-config.mjs  # Emits dist/runtime-config.js (+ optional AASA)
+    │   ├── src/{api,components,config,pages,store,types,utils}/
+    │   └── test/                      # 5 Vitest suites (49 tests): admin, backtest, ledgerNavigation, strategyRecordsPage, strategyTotals
+    └── desk/                          # @arb/desk — Physically Read-Only Observation Desk (:3001 -> :8081)
+        ├── .env.example               # Local Desk API origin template
+        ├── vite.config.ts             # Vite build & Vitest configuration
+        ├── vercel.json                # Production CSP / HSTS / no-store headers & SPA rewrites
+        ├── scripts/write-runtime-config.mjs  # Emits dist/runtime-config.js with readOnly: true
+        ├── src/{api,components,config,pages,store,types}/
+        └── test/readonly.test.tsx     # 16 tests auditing both src/ and compiled dist/assets/*.js
+```
+
+---
+
+## 6. Local Development & Runtime Configuration
+
+### Prerequisites
+
+- **Node.js**: `>= 22` (matches CI)
+- **Backend**: Running `arb-control-plane` (`:8080`) and `arb-desk-api` (`:8081`) from [`arb-engine`](https://github.com/dhlyf666666/arb-engine)
+
+### Install & Start Local Dev Servers
 
 ```bash
+git clone https://github.com/dhlyf666666/arb-console.git
+cd arb-console
+npm install
+
+# Terminal 1: Start Enterprise Admin Console on http://localhost:3000
+npm --workspace @arb/admin run dev
+
+# Terminal 2: Start Read-Only Observation Desk on http://localhost:3001
+npm --workspace @arb/desk run dev
+```
+
+### Root Workspace Scripts
+
+```bash
+npm test      # Runs @arb/admin (49 tests) and @arb/desk (16 tests)
+npm run build # Runs tsc --noEmit, vite build, and write-runtime-config.mjs for both apps
+```
+
+### Build-Time & Runtime Environment Variables
+
+Both apps run `scripts/write-runtime-config.mjs` after `vite build` to generate `dist/runtime-config.js` (`window.__ARB_RUNTIME_CONFIG__`), normalizing protocol prefixes and stripping trailing `/api` suffixes:
+
+| Variable | Target App | Description | Local Default |
+| --- | :---: | --- | --- |
+| `ARB_CONTROL_PLANE_ORIGIN` / `VITE_CONTROL_PLANE_ORIGIN` / `ARB_ADMIN_API_URL` | `@arb/admin` | Upstream `arb-control-plane` base URL (without trailing `/api`) | `http://127.0.0.1:8080` |
+| `ARB_DESK_API_ORIGIN` / `VITE_DESK_API_ORIGIN` / `ARB_DESK_API_URL` | `@arb/desk` | Upstream read-only `arb-desk-api` base URL (without trailing `/api`) | `http://127.0.0.1:8081` |
+| `ARB_IOS_APP_ID` | Both (Optional) | Full Apple `<TEAM_ID>.<BUNDLE_ID>` to emit `/.well-known/apple-app-site-association` for Passkeys | Unset (skipped) |
+
+---
+
+## 7. Reproducible Verification & Zero-Admin Bundle Audit
+
+All 4 deterministic gates mirror [`.github/workflows/ci.yml`](.github/workflows/ci.yml):
+
+```bash
+# Gate 1: Clean dependency install & dual production builds (includes tsc --noEmit)
 npm install
 npm --workspace @arb/admin run build
 npm --workspace @arb/desk run build
-```
 
-#### Gate 2 — `@arb/admin` Governance, Passkey, RBAC & CAS Contract Suite (49 Tests)
-
-Verifies WebAuthn `publicKey` codecs, TOTP second-factor flows, `window.__ARB_RUNTIME_CONFIG__` origin allowlists, Kill-Switch & CAS optimistic locking, Fail-Closed close-and-stop confirmation, and zero-token `localStorage` isolation:
-
-```bash
+# Gate 2: @arb/admin governance, Passkey, RBAC, CAS & Fail-Closed UI suite (5 files, 49 tests)
 npm --workspace @arb/admin test
-```
 
-#### Gate 3 — `@arb/desk` Compiled `dist/` Zero-Admin Physical Isolation Audit (16 Tests)
-
-[`apps/desk/test/readonly.test.tsx`](apps/desk/test/readonly.test.tsx) scans both `apps/desk/src` and the compiled production bundle `apps/desk/dist/assets/*.js` to deterministically prove zero `/api/admin` routes, zero vault handlers, zero `?desk_api=` URL hijacks, `6,000ms` WS staleness enforcement, and `BigInt` dual-leg math fidelity:
-
-```bash
+# Gate 3: @arb/desk source + compiled dist/assets/*.js zero-admin physical isolation audit (16 tests)
 npm --workspace @arb/desk run build && npm --workspace @arb/desk test
-```
 
-#### Gate 4 — Live Production Security Headers & `readOnly: true` Check
-
-```bash
-# 1) Verify Desk CSP, HSTS, and clickjacking protection headers
+# Gate 4: Verify live production HTTP security headers & physical readOnly: true flag
 curl -sSI https://arb-desk-cyan.vercel.app | grep -iE '^(HTTP/|strict-transport-security|content-security-policy|x-frame-options|x-content-type-options|referrer-policy):'
-
-# 2) Verify no-store runtime config and physical readOnly: true flag
 curl -sSi https://arb-desk-cyan.vercel.app/runtime-config.js
-
-# 3) Verify Admin production security headers
 curl -sSI https://arb-admin-virid.vercel.app | grep -iE '^(HTTP/|strict-transport-security|content-security-policy|x-frame-options|x-content-type-options):'
 ```
 
 ---
 
-### Vercel Dual-Project Monorepo Build Matrix
+## 8. Vercel Dual-Project Monorepo Deployment
 
-| Setting | `arb-admin` Project | `arb-desk` Project |
+A single Git repository deploys two physically isolated Vercel projects automatically on every `main` push:
+
+| Vercel Project Setting | `arb-admin` | `arb-desk` |
 | --- | --- | --- |
 | **Root Directory** | `apps/admin` | `apps/desk` |
 | **Include source files outside Root Directory** | `true` | `true` |
@@ -125,61 +232,15 @@ curl -sSI https://arb-admin-virid.vercel.app | grep -iE '^(HTTP/|strict-transpor
 
 ---
 
-## 🇨🇳 中文文档
+## 9. Contributing Guidelines
 
-### 为什么采用「物理双端 SPA 隔离」？
-
-传统交易前端通常把管理界面和观察界面打包在同一个 JS Bundle 中，仅靠 `if (user.isAdmin)` 隐藏按钮——这会导致内部 `/api/admin/*` 接口路径、密钥金库流程与写操作契约暴露在每一个只读观察者的浏览器产物里。
-
-**`arb-console`** 基于纯 TypeScript + React 19 + Vite Monorepo，从构建产物与后端网关两层实施**物理级权限分离**：
-
-- **企业级集群治理控制台（`@arb/admin` · `apps/admin`）**：对接 `arb-control-plane (:8080)`，集成 **ES256 WebAuthn Passkey 硬件通行密钥 + RFC 6238 TOTP**、4 角色 RBAC、CAS 乐观锁配置治理、熔断 Kill-Switch、Worker 分片摘流/亲和调度与 RCU TOML 热回滚。
-- **物理只读实时观察台（`@arb/desk` · `apps/desk`）**：仅对接 `arb-desk-api (:8081)` 消费只读白名单 `DeskPublicReadModel`。CI 会对编译后的生产包（`apps/desk/dist/assets/*.js`）执行确定性源码与产物扫描，证明**零 `/api/admin` 路由、零写操作处理器、零金库弹窗代码、零 `?desk_api=` URL 劫持入口**。
-- **零特权共享基础层（`@arb/web-core` · `packages/web-core`）**：提供 Apple HIG 语义设计令牌（深浅色一致）、中英双语 i18n、**`BigInt` 定点精确双腿对账算术**（彻底消除 JS 浮点误差）、WebAuthn 编解码、策略规范与记录分组引擎。
+1. **Preserve Physical Read-Only Isolation**: Never import admin routes, mutation payloads, vault modals, or `/api/admin/*` endpoints into `packages/web-core` or `apps/desk` — [`apps/desk/test/readonly.test.tsx`](apps/desk/test/readonly.test.tsx) will fail CI if any forbidden symbol leaks into `apps/desk/dist/assets/*.js`.
+2. **Exact Financial Arithmetic**: Use `BigInt` fixed-point helpers from `@arb/web-core` for all position, exposure, and ledger aggregations.
+3. **Fail-Closed UX**: Never render unsynced, stale (`> 6,000ms`), or zero-sample metrics as healthy defaults; surface explicit degraded states.
+4. **Design & i18n Parity**: Keep all UI components aligned with Apple HIG semantic tokens (Light/Dark modes) and update both English and Simplified Chinese translation catalogs together.
 
 ---
 
-### 前端工程与安全亮点
+## 10. License
 
-| 维度 | 核心工程保证 |
-| --- | --- |
-| **Fail-Closed 实时遥测与陈旧保护** | 单帧 `requestAnimationFrame` 内合并多片 `_partial` WebSocket 增量，配合单调序列守卫与 **`6,000ms` WS 陈旧看门狗**；行情或状态断流时立即显式告警降级，严禁把冻结仓位静默展示为健康实盘。 |
-| **`BigInt` 精确双腿对账守恒** | 现货/合约双腿净敞口、负值爆仓安全距离置顶与 6 交易所实盘现金账本汇总全部采用 `BigInt` 定点运算，杜绝浮点漂移。 |
-| **零 `localStorage` 令牌与切源清零** | `localStorage` 零持久明文令牌；切换 API 源站自动清空会话状态；生产站点强制下发 `HSTS`、`CSP`、`X-Frame-Options: DENY` 与 `runtime-config.js` 禁缓存（`no-store`）响应头。 |
-| **60 FPS 虚拟滚动盘口与账本** | 有界滚动容器虚拟化（`DeskVirtualTableBody`），流畅渲染 400+ 行实时盘口、持仓与成交明细。 |
-
----
-
-### 可复现构建与编译产物只读审计（4 道门禁）
-
-需 Node.js `>= 22`，与 [`.github/workflows/ci.yml`](.github/workflows/ci.yml) 完全同源：
-
-```bash
-# 1) 安装 Monorepo 依赖并执行双端生产构建
-npm install
-npm --workspace @arb/admin run build
-npm --workspace @arb/desk run build
-
-# 2) 运行 @arb/admin 治理控制台契约与安全交互测试（5 套件 49 项测试）
-npm --workspace @arb/admin test
-
-# 3) 运行 @arb/desk 源码与 dist/ 生产产物零越权物理隔离审计（16 项测试）
-npm --workspace @arb/desk run build && npm --workspace @arb/desk test
-
-# 4) 验证线上 Vercel 生产站点安全响应头与只读标记
-curl -sSI https://arb-desk-cyan.vercel.app | grep -iE '^(HTTP/|strict-transport-security|content-security-policy|x-frame-options|x-content-type-options|referrer-policy):'
-curl -sSi https://arb-desk-cyan.vercel.app/runtime-config.js
-```
-
----
-
-### Vercel 双项目自动构建配置
-
-| 配置项 | `arb-admin` 项目 | `arb-desk` 项目 |
-| --- | --- | --- |
-| **Root Directory** | `apps/admin` | `apps/desk` |
-| **Include source files outside Root Directory** | 开启（`true`） | 开启（`true`） |
-| **Install Command** | `npm install --prefix ../..` | `npm install --prefix ../..` |
-| **Build Command** | `npm run build` | `npm run build` |
-| **Output Directory** | `dist` | `dist` |
-| **生产环境变量** | `VITE_CONTROL_PLANE_ORIGIN` | `VITE_DESK_API_ORIGIN` |
+Licensed under the **MIT License**.

@@ -423,8 +423,8 @@ export default function StrategyDetailPage({
                 <tr>
                   <th>{t('检测时间', 'Time')}</th>
                   <th>{t('路径', 'Route')}</th>
-                  <th className="amount">{t('毛差价 / 预估费率', 'Gross / Est. Fee')}</th>
-                  <th className="amount">{t('扣费后净差价', 'Net Edge')}</th>
+                  <th className="amount">{t('原始价差 / 预估成本', 'Raw Spread / Est. Cost')}</th>
+                  <th className="amount">{t('因子分 / 校准均值', 'Factor / Calibrated Edge')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -434,10 +434,12 @@ export default function StrategyDetailPage({
                       <td className="mono muted">{fmtTime(c.detected_at_ms)}</td>
                       <td>{c.summary || c.route_key}</td>
                       <td className="amount mono">
-                        {c.gross_edge_bps != null ? `${fmtNum(c.gross_edge_bps, 2)} bps` : '—'} /{' '}
-                        {c.estimated_fees_bps != null ? `${fmtNum(c.estimated_fees_bps, 2)} bps` : '—'}
+                        {c.raw_spread_bps != null ? `${fmtNum(c.raw_spread_bps, 2)} bps` : '—'} /{' '}
+                        {c.estimated_cost_bps != null ? `${fmtNum(c.estimated_cost_bps, 2)} bps` : '—'}
                       </td>
-                      <td className="amount mono">{bpsToPctText(c.net_edge_bps)}</td>
+                      <td className="amount mono">
+                        {bpsToPctText(c.edge_estimate?.mean_net_bps ?? c.factor_score_bps)}
+                      </td>
                     </tr>
                   ))
                 ) : (

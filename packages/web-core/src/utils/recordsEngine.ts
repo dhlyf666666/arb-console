@@ -152,7 +152,8 @@ export function groupStrategyRecords(
   for (const strat of snapshot.strategies ?? []) {
     const threshold = Number(strat.min_net_spread_bps ?? 0);
     for (const cand of strat.recent_candidates ?? []) {
-      const status = Number(cand.net_edge_bps) >= threshold ? 'qualified' : 'below';
+      const rankingBps = Number(cand.edge_estimate?.mean_net_bps ?? cand.factor_score_bps);
+      const status = rankingBps >= threshold ? 'qualified' : 'below';
       candidates.push({
         ...cand,
         strategy_ids: [strat.instance_id],

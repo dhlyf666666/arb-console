@@ -107,9 +107,9 @@ export default function OpportunitiesPage({
               <th>{t('时间', 'Time')}</th>
               <th>{t('细分算法', 'Algorithm')}</th>
               <th>{t('套利路径与币对', 'Route Summary')}</th>
-              <th>{t('毛差价 / 费用', 'Gross / Fees')}</th>
-              <th>{t('扣费净差价', 'Net Edge')}</th>
-              <th>{t('名义金额 / 预计净利', 'Notional / Est. Profit')}</th>
+              <th>{t('原始价差 / 成本', 'Raw Spread / Cost')}</th>
+              <th>{t('因子分 / 校准均值', 'Factor / Calibrated Edge')}</th>
+              <th>{t('名义金额 / 校准期望', 'Notional / Calibrated EV')}</th>
             </tr>
           )}
           getRowKey={(opp) => opp.id || `${opp.route_key}-${opp.detected_at_ms}`}
@@ -117,6 +117,7 @@ export default function OpportunitiesPage({
             const algoKey = classifyOpportunityAlgoKey(opp);
             const meta = STRATEGY_ALGO_META[algoKey];
             const notional = opp.notional_usd;
+            const est = opp.edge_estimate;
             return (
               <>
                 <td className="mono muted">{fmtTime(opp.detected_at_ms)}</td>
@@ -127,12 +128,23 @@ export default function OpportunitiesPage({
                 </td>
                 <td>{opp.summary || opp.route_key}</td>
                 <td className="mono muted">
-                  {fmtNum(opp.gross_edge_bps, 2)} / -{fmtNum(opp.estimated_fees_bps, 2)} bps
+                  {fmtNum(opp.raw_spread_bps, 2)} / -{fmtNum(opp.estimated_cost_bps, 2)} bps
                 </td>
-                <td className="mono pos">{bpsToPctText(opp.net_edge_bps)}</td>
                 <td className="mono pos">
+                  {bpsToPctText(est?.mean_net_bps ?? opp.factor_score_bps)}
+                  {est ? (
+                    <div className="muted" style={{ fontSize: 11 }}>
+                      LB {fmtNum(est.lower_net_bps, 2)} bps · {est.model_id}
+                    </div>
+                  ) : null}
+                </td>
+                <td className="mono">
                   {notional != null ? `${fmtUsd(notional, 0)} · ` : ''}
-                  {fmtSignedUsd(opp.expected_profit_usd, 4)}
+                  {est && opp.calibrated_ev_usd != null ? (
+                    <span className="pos">{fmtSignedUsd(opp.calibrated_ev_usd, 4)}</span>
+                  ) : (
+                    <span className="tag tag-warning">{t('未校准因子', 'Uncalibrated')}</span>
+                  )}
                 </td>
               </>
             );

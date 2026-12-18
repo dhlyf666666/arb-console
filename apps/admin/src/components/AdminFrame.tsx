@@ -36,6 +36,22 @@ export function AdminFrame(props: {
       }
       toolbar={props.toolbar}
     >
+      {state?.history_cutover ? (
+        <div
+          className="alert-banner tone-info"
+          role="status"
+          style={{ marginBottom: 16, fontSize: 'var(--text-footnote)', lineHeight: 1.45 }}
+        >
+          <span>
+            <strong>{t('历史已归档', 'History Archived')}</strong>
+            {' · '}
+            {t(
+              `切分起点 ${new Date(state.history_cutover.history_cutover_ts_ms).toISOString()}（已归档 ${state.history_cutover.archived_executions_count} 笔成交 / ${state.history_cutover.archived_opportunities_count} 条机会${state.history_cutover.archived_exchange_30d_net_pnl_usd != null ? ` · 归档前交易所 30d 净盈亏 ${state.history_cutover.archived_exchange_30d_net_pnl_usd} USD` : ''}）`,
+              `Cutover ${new Date(state.history_cutover.history_cutover_ts_ms).toISOString()} (${state.history_cutover.archived_executions_count} executions / ${state.history_cutover.archived_opportunities_count} opportunities archived${state.history_cutover.archived_exchange_30d_net_pnl_usd != null ? ` · Pre-cutover 30d exchange PnL ${state.history_cutover.archived_exchange_30d_net_pnl_usd} USD` : ''})`
+            )}
+          </span>
+        </div>
+      ) : null}
       {props.children}
     </ConsoleFrame>
   );
