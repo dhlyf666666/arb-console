@@ -690,7 +690,7 @@ export function App(): React.ReactElement {
 
   return (
     <>
-      <AdminFrame current={pageMeta} navigate={handleSelectView} state={dashState}
+      <AdminFrame current={pageMeta} pageTab={detail ? null : pageTabs.selected} navigate={handleSelectView} state={dashState}
         toolbar={
           <TopToolbar
             session={authState.session}

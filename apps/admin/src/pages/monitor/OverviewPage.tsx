@@ -18,7 +18,7 @@ import type { DashboardStatePayload } from '../../types/domain';
 
 export interface OverviewPageProps {
   state: DashboardStatePayload | null;
-  onNavigate: (view: AdminViewId) => void;
+  onNavigate: (view: AdminViewId, tab?: string) => void;
 }
 
 export default function OverviewPage({
@@ -162,9 +162,9 @@ export default function OverviewPage({
           <button
             type="button"
             className="btn btn-xs btn-tinted"
-            onClick={() => onNavigate('adm-strategy-records')}
+            onClick={() => onNavigate('adm-strategy-records', 'executions')}
           >
-            {t('查看全部明细', 'All Records')}
+            {t('查看成交与回滚', 'All Executions')}
           </button>
         </div>
         <div className="table-wrap">

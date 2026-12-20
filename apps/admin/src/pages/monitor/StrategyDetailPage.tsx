@@ -7,7 +7,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   RecordStatus,
   StrategyExecutionOverview,
-  StrategyStatusBanner,
+  StrategyStatusHint,
+  StrategyTitle,
   bpsToPctText,
   classifyExecutionKind,
   fmtDateTime,
@@ -439,8 +440,11 @@ export default function StrategyDetailPage({
           <button type="button" className="btn btn-xs" onClick={onBack}>
             ← {ledgerPosition ? t('返回交易所账本', 'Back to ledger') : t('返回列表', 'Back')}
           </button>
-          <h2 style={{ margin: 0, fontSize: 'var(--text-title-3)' }}>{liveItem.name}</h2>
-          <span className="tag tag-cyan mono">{instanceId}</span>
+          <StrategyTitle
+            item={liveItem}
+            status={statusInfo}
+            metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(liveItem.stage ?? '', isEn)}`}
+          />
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -503,10 +507,7 @@ export default function StrategyDetailPage({
         </div>
       </div>
 
-      <StrategyStatusBanner
-        status={statusInfo}
-        metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(String(liveItem.stage || ''), isEn)}`}
-      />
+      <StrategyStatusHint status={statusInfo} detail />
 
       <StrategyExecutionOverview
         item={liveItem}

@@ -3,6 +3,7 @@ import { getArchetypeLabel, getStageLabel } from '../config/strategySpecs';
 import { useI18n } from '../i18n/I18nContext';
 import type { ExecutionReport, InstanceLiveMonitorView, SharedTelemetryStateView } from '../types/shared';
 import { fmtDateTime, fmtNum, fmtUsd, trimQuantityZeros } from '../utils/format';
+import { StrategyStatusHint, StrategyStatusTag } from './StrategyStatus';
 import { PnlAmount } from './PnlAmount';
 import { usePageTab } from './ConsoleNavigation';
 import { computeRealizedCashLedger, reconcileLivePositions, resolveStrategyStatusPresentation } from '../utils/reconciliationMath';
@@ -26,7 +27,6 @@ interface LiveBoardProps {
 const STRATEGIES_PER_PAGE = 8;
 const SUMMARY_STRATEGY_LIMIT = 2;
 const RECENT_EXECUTION_LIMIT = 40;
-const statusStyles = { muted: '', pos: 'tag-positive', neg: 'tag-negative', warn: 'tag-warning' };
 
 interface StrategySnapshot {
   item: InstanceLiveMonitorView;
@@ -67,7 +67,7 @@ function EnabledStrategies({ enabled, onOpenStrategyDetail, onShowEnabled }: Pic
         const context = [stage, item.assigned_node_id].filter(Boolean).join(' · ');
         return (
           <div className="live-identity" key={item.instance_id}>
-            <span className={`tag ${statusStyles[status.tone]}`} title={status.reason}>{status.label}</span>
+            <StrategyStatusTag status={status} />
             <button type="button" className="live-name" title={item.instance_id}
               onClick={() => onOpenStrategyDetail(item.instance_id)}>
               <span>{displayName}</span>
@@ -253,22 +253,9 @@ function StrategyRow({ item, displayName, status, actions }: StrategySnapshot & 
         <div className="muted">{getArchetypeLabel(item.archetype ?? '', isEn)}</div>
       </td>
       <td>
-        <span className={`tag ${statusStyles[status.tone]}`} title={status.reason}>{status.label}</span>
+        <StrategyStatusTag status={status} />
         <div className="muted">{getStageLabel(item.stage ?? '', isEn)}</div>
-        {status.code !== 'running' && status.code !== 'paper_mode' && status.code !== 'paused' ? (
-          <div className="strategy-status-hint">
-            <div>
-              <strong>{t('原因：', 'Cause: ')}</strong>
-              {status.reason}
-            </div>
-            {status.resolution ? (
-              <div>
-                <strong>{t('解决：', 'Fix: ')}</strong>
-                {status.resolution}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {status.code !== 'paused' && <StrategyStatusHint status={status} />}
       </td>
       <td className="mono" data-label={t('执行节点', 'Worker')}>{item.assigned_node_id || '—'}</td>
       <td className="amount mono" data-label={t('成交 / 持仓', 'Fills / Open')}>{item.trades_count ?? '—'} / {item.open_positions_count ?? '—'}</td>

@@ -6,6 +6,8 @@
 import React from 'react';
 import {
   PnlAmount,
+  StrategyStatusHint,
+  StrategyStatusTag,
   fmtUsd,
   getArchetypeLabel,
   getStageLabel,
@@ -44,7 +46,6 @@ export default function InstancesPage({
   const instances = state?.instances ?? [];
   const conflicts = state?.pool_conflicts ?? [];
   const liveMap = new Map((state?.live_strategies ?? []).map((s) => [s.instance_id, s]));
-  const statusTagClass = { muted: '', pos: 'tag-positive', neg: 'tag-negative', warn: 'tag-warning' };
 
   const toggleEnabled = async (inst: StrategyInstance) => {
     const nextEnabled = !inst.enabled;
@@ -244,27 +245,10 @@ export default function InstancesPage({
                             </span>
                           );
                         }
-                        const showHint =
-                          inst.enabled && st.code !== 'running' && st.code !== 'paper_mode';
                         return (
                           <>
-                            <span className={`tag ${statusTagClass[st.tone]}`} title={st.reason}>
-                              {st.label}
-                            </span>
-                            {showHint ? (
-                              <div className="strategy-status-hint">
-                                <div>
-                                  <strong>{t('原因：', 'Cause: ')}</strong>
-                                  {st.reason}
-                                </div>
-                                {st.resolution ? (
-                                  <div>
-                                    <strong>{t('解决：', 'Fix: ')}</strong>
-                                    {st.resolution}
-                                  </div>
-                                ) : null}
-                              </div>
-                            ) : null}
+                            <StrategyStatusTag status={st} />
+                            {inst.enabled && <StrategyStatusHint status={st} />}
                           </>
                         );
                       })()}

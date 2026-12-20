@@ -79,6 +79,47 @@ function openFromLedger(
 }
 
 describe('交易所账本跳转策略详情', () => {
+  it('账本尚未到达时不把未知持仓显示为空仓', () => {
+    render(
+      <I18nProvider>
+        <ExchangeLedgerPage state={null} apiConfig={apiConfig}
+          onOpenStrategyDetail={vi.fn()} onRefreshGlobal={vi.fn()} onToast={vi.fn()} />
+      </I18nProvider>
+    );
+    expect(screen.getByRole('status').textContent).toContain('等待交易所账本同步');
+    expect(screen.queryByText('当前无交易所同步实仓')).toBeNull();
+    expect(screen.queryByText('共 0 条')).toBeNull();
+  });
+
+  it('无归属实仓可以按市场搜索，账本汇总不受筛选影响，分页覆盖全部已加载记录', () => {
+    const trades = Array.from({ length: 101 }, (_, i) => ({
+      ...fill, trade_id: String(i), uid: String(i), symbol: i === 100 ? 'SOL/USDT' : fill.symbol,
+    }));
+    const ledger = { positions: [position], trades, total_trades_count: 300 };
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <I18nProvider>
+        <ExchangeLedgerPage state={{ exchange_ledger: ledger }} apiConfig={apiConfig}
+          onOpenStrategyDetail={vi.fn()} onRefreshGlobal={vi.fn()} onToast={vi.fn()} />
+      </I18nProvider>
+    );
+    const query = screen.getByLabelText('币对或币种');
+    fireEvent.change(query, { target: { value: 'aave-usdt' } });
+    expect(screen.getByRole('button', { name: '策略详情' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('交易所'), { target: { value: 'binance' } });
+    expect(screen.getByText('没有符合筛选条件的记录')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '重置' }));
+    fireEvent.click(screen.getByRole('tab', { name: '成交记录' }));
+    expect(screen.getByText('1–20 / 101')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
+    expect(screen.getByText('21–40 / 101')).toBeTruthy();
+    fireEvent.change(query, { target: { value: 'solusdt' } });
+    expect(screen.getByText('SOL/USDT')).toBeTruthy();
+    expect(screen.getByText('逐笔成交 300')).toBeTruthy();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   it('唯一跨所空腿可直达已停用策略，跳转只读', async () => {
     const { onOpen, fetchMock } = openFromLedger({ hedges: [hedge] });
     await waitFor(() => expect(onOpen).toHaveBeenCalledWith(instance.instance_id, position));
@@ -153,7 +194,7 @@ describe('交易所账本跳转策略详情', () => {
     const { onOpen } = openFromLedger(null);
     expect(await screen.findByText(/部分记录加载失败/)).toBeTruthy();
     fireEvent.click(screen.getByText('全部策略'));
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'other' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: '搜索策略' }), { target: { value: 'other' } });
     expect(screen.getByText(other.name)).toBeTruthy();
     expect(screen.queryByText(instance.name)).toBeNull();
     fireEvent.click(screen.getByText('返回仓位'));

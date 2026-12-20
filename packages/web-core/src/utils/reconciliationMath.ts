@@ -477,7 +477,8 @@ export interface StrategyStatusPresentation {
     | 'paper_mode';
   tone: 'pos' | 'warn' | 'neg' | 'muted';
   label: string;
-  reason: string;
+  /** 仅在需要解释限制、停机或等待状态时提供。 */
+  reason?: string;
   resolution?: string | null;
   globalRestrictions: string;
 }
@@ -592,11 +593,6 @@ export function resolveStrategyStatusPresentation(
   if (item.stage === 'shadow_paper' || item.stage === 'backtest') {
     return {
       code: 'paper_mode', tone: 'warn', label: tr('影子模拟运行', 'Shadow Paper'),
-      reason: tr('实时行情演算与虚拟撮合，不向交易所发送真实订单', 'Live market feed with simulated fills'),
-      resolution: tr(
-        '仅用于观测验证，如需实盘请先完成样本外校准并切换至小额验证阶段',
-        'Observation only; complete OOS calibration before switching to CanaryLive'
-      ),
       globalRestrictions,
     };
   }
@@ -616,7 +612,6 @@ export function resolveStrategyStatusPresentation(
   if (code === 'running') {
     return {
       code: 'running', tone: 'pos', label: tr('实盘运行中', 'Live Running'),
-      reason: tr('正实时扫描价差并受事前风控保护执行', 'Scanning live books under pre-trade risk guards'),
       resolution: null,
       globalRestrictions,
     };

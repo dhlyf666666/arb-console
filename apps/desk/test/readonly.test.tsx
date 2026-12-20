@@ -266,6 +266,9 @@ describe('Observation Desk Read-Only Domain, Navigation & Multi-Frame WS Coalesc
     }
 
     const shortcuts: Array<[string, string, string]> = [
+      ['交易明细', 'desk-strategy-records', ''],
+      ['全部策略明细', 'desk-strategy-records', ''],
+      ['交易所账本', 'desk-exchange-ledger', ''],
       ['回滚', 'desk-strategy-records', 'executions'],
       ['交易所订单', 'desk-exchange-ledger', 'orders'],
       ['  Rollback  ', 'desk-strategy-records', 'executions'],
@@ -513,6 +516,41 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
     );
     expect(decayContainer.textContent).not.toContain('72.0%');
     expect(decayContainer.textContent).not.toContain('90.0%');
+  });
+
+  it('交易明细只显示一个菜单，切换来源沿用委托与市场条件，刷新保留账本标签', async () => {
+    const session = { username: 'viewer', token: 'local-test', expires_at_ms: Date.now() + 60_000 };
+    sessionStorage.setItem(DESK_SESSION_STORAGE_KEY, JSON.stringify(session));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      authenticated: true, ticket: 'local-test', exchange_ledger: { positions: [], orders: [], trades: [] },
+    })));
+    window.history.replaceState({ arbConsole: { view: 'desk-strategy-records', tab: 'orders' } }, '');
+    const first = render(<I18nProvider><App /></I18nProvider>);
+    expect(await screen.findByRole('tab', { name: '委托订单', selected: true })).toBeTruthy();
+    const menu = first.container.querySelector('.nav-sections')!;
+    expect(menu.querySelectorAll('[data-view="desk-strategy-records"]')).toHaveLength(1);
+    expect(menu.querySelector('[data-view="desk-exchange-ledger"]')).toBeNull();
+    fireEvent.change(screen.getByLabelText('交易所'), { target: { value: 'hyperliquid' } });
+    fireEvent.change(screen.getByLabelText('币对或币种'), { target: { value: 'aave' } });
+    fireEvent.click(screen.getByRole('button', { name: '交易所账本' }));
+    await waitFor(() => expect(first.container.querySelector('#view-desk-exchange-ledger')).toBeTruthy());
+    expect(menu.querySelector('[aria-current="page"]')?.textContent).toBe('交易明细');
+    expect(screen.getByDisplayValue('aave')).toBeTruthy();
+    expect(screen.getByDisplayValue('HYPERLIQUID')).toBeTruthy();
+    expect(screen.queryByLabelText('策略')).toBeNull();
+    expect(screen.queryByRole('button', { name: '同步全部账户' })).toBeNull();
+    expect(window.history.state.arbConsole).toMatchObject({ view: 'desk-exchange-ledger', tab: 'orders' });
+    fireEvent.click(screen.getByRole('tab', { name: '成交记录' }));
+    first.unmount();
+
+    render(<I18nProvider><App /></I18nProvider>);
+    expect(await screen.findByRole('tab', { name: '成交记录', selected: true })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '交易所账本', pressed: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '策略记录' }));
+    expect(await screen.findByRole('tab', { name: '交易所成交', selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole('tab', { name: '成交与回滚' }));
+    fireEvent.click(screen.getByRole('button', { name: '交易所账本' }));
+    expect(await screen.findByRole('tab', { name: '实时仓位', selected: true })).toBeTruthy();
   });
 
   it('旧标签回到当前页面的第一项，退出登录时仅清理导航记录', async () => {
@@ -915,15 +953,15 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
     expect(pagesEl.querySelector('#view-desk-waterfall')?.textContent).not.toContain('$0.0000');
 
     await waitFor(() => {
-      expect(pagesEl.querySelector('#btn-desk-records-next')).not.toBeNull();
+      expect(screen.getByRole('button', { name: '下一页' })).toBeTruthy();
       expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('1–20 / 25');
     });
-    fireEvent.click(pagesEl.querySelector('#btn-desk-records-next')!);
+    fireEvent.click(screen.getByRole('button', { name: '下一页' }));
     await waitFor(() => {
       expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('21–25 / 25');
       expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('SYM25/USDT');
     });
-    fireEvent.click(pagesEl.querySelector('#btn-desk-records-prev')!);
+    fireEvent.click(screen.getByRole('button', { name: '上一页' }));
     await waitFor(() => {
       expect(pagesEl.querySelector('#view-desk-strategy-records')?.textContent).toContain('1–20 / 25');
     });
@@ -1053,7 +1091,34 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
     unmountPerp();
   });
 
-  it('renders structured cause and resolution in Desk StrategyStatusBanner', () => {
+  it('正常运行只在标题显示标签，独立的全局限制仍可见', () => {
+    const { container } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="running-live"
+          state={{
+            stats: { engine_paused: true },
+            live_strategies: [{
+              instance_id: 'running-live',
+              name: '实盘策略',
+              enabled: true,
+              stage: 'production_live',
+              status_code: 'running',
+              status_reason_zh: '正常扫描说明',
+            }],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(container.querySelector('.detail-heading')?.textContent).toContain('实盘运行中');
+    expect(container.querySelector('.strategy-status-note')).toBeNull();
+    expect(container.textContent).not.toContain('正常扫描说明');
+    expect(container.textContent).toContain('全局引擎已暂停');
+  });
+
+  it('暂停新单时直接说明限制与处理建议', () => {
     const { container, unmount } = render(
       <I18nProvider>
         <StrategyDetailPage
@@ -1079,9 +1144,9 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
       </I18nProvider>
     );
     expect(container.textContent).toContain('暂停新单');
-    expect(container.textContent).toContain('当前原因：');
+    expect(container.textContent).not.toContain('当前原因：');
     expect(container.textContent).toContain('尚未绑定样本外校准模型封条');
-    expect(container.textContent).toContain('解决办法：');
+    expect(container.textContent).not.toContain('解决办法：');
     expect(container.textContent).toContain('请点击「仅停用策略」并删除旧实例');
     unmount();
   });

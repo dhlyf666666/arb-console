@@ -9,6 +9,7 @@ export function AdminFrame(props: {
   navigate: (view: AdminViewId, tab?: string) => void;
   state: DashboardStatePayload | null;
   toolbar: ReactNode;
+  pageTab?: string | null;
   children: ReactNode;
 }) {
   const { t } = useI18n();
@@ -16,7 +17,7 @@ export function AdminFrame(props: {
   const version = state?.stats?.config_version;
   const storage = state?.persistent_sql ? 'PostgreSQL (Aiven TLS)' : state?.storage_backend;
   return (
-    <ConsoleFrame<AdminViewId> product="Admin" current={props.current}
+    <ConsoleFrame<AdminViewId> product="Admin" current={props.current} pageTab={props.pageTab}
       groups={ADMIN_MENU_GROUPS} search={findMenuMatches} navigate={props.navigate}
       counts={{ 'adm-live-monitor': state?.live_strategies?.length }}
       shortcuts={[

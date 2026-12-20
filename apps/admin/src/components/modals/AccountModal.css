@@ -1,0 +1,131 @@
+/* 两个分段共用标题和操作区，只有表单内容需要滚动。 */
+#modal-account .modal-card {
+  max-width: 660px;
+  overflow: hidden;
+  gap: var(--space-4);
+}
+#modal-account .account-body {
+  flex-shrink: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  margin: -4px;
+  padding: 4px;
+  scroll-padding: var(--space-3);
+}
+.account-body > fieldset { min-inline-size: 0; padding: 0; margin: 0; border: 0; }
+.account-body > .alert-banner { display: grid; gap: var(--space-1); margin-bottom: var(--space-3); }
+#modal-account .account-dismiss {
+  width: var(--target);
+  height: var(--target);
+  border-radius: var(--radius-pill);
+  color: var(--label-2);
+}
+#modal-account .account-tabs { width: 100%; }
+#modal-account .seg-btn { flex: 1; white-space: normal; }
+#modal-account .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  align-items: end;
+}
+#modal-account .account-block {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--separator);
+}
+.account-field-heading, .account-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.account-field-heading { justify-content: space-between; flex-wrap: wrap; }
+.account-field-heading h3 { font-size: var(--text-subhead); margin: 0; }
+.account-field-heading h3 .muted { font-weight: 500; font-size: var(--text-caption-1); }
+/* 凭据统一操作，摘要沿用基本信息的列宽。 */
+#modal-account #account-credential-action {
+  width: auto;
+  min-height: var(--target);
+  background: var(--accent-blue-tint);
+  color: var(--accent-text);
+  font-weight: 550;
+  padding-block: var(--space-1);
+}
+.account-credentials .account-field-heading { margin-bottom: var(--space-3); }
+.account-key-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+.account-key-summary {
+  display: grid;
+  gap: var(--space-1);
+  font-size: var(--text-footnote);
+}
+.account-key-summary .muted { font-size: var(--text-caption-1); }
+.account-key-summary:last-child:nth-child(3) { grid-column: 1 / -1; }
+.account-key-note {
+  font-size: var(--text-footnote);
+  line-height: 1.5;
+  margin: var(--space-3) 0 0;
+}
+.account-credential:has(#account-passphrase) { grid-column: 1 / -1; }
+.account-choice {
+  width: fit-content;
+  font-size: var(--text-footnote);
+  min-height: var(--target);
+  margin-top: var(--space-2);
+  cursor: pointer;
+}
+/* 市场占行、成交角色占列，读费率操作不参与输入框高度计算。 */
+.account-fee-grid {
+  display: grid;
+  grid-template-columns: auto repeat(2, minmax(0, 1fr));
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+  margin-top: var(--space-2);
+  font-size: var(--text-footnote);
+  font-weight: 550;
+}
+.account-fee-grid input { width: 100%; font-weight: 400; }
+.account-readonly-value {
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--fill-2);
+  color: var(--label);
+  font-size: var(--text-footnote);
+}
+.account-fee-grid .muted, .account-fee-note { font-size: var(--text-caption-1); }
+.account-fee-note { margin-top: var(--space-2); }
+#modal-account .modal-actions .btn-tinted { margin-right: auto; }
+/* 为密钥摘要和录入状态保留相近的空间，窄屏按内容伸缩。 */
+@media (min-width: 900px) and (min-height: 700px) {
+  #account-panel-credentials { min-height: 20rem; }
+  #modal-account .account-credentials { margin-top: var(--space-6); }
+  #account-panel-credentials .account-choice { margin-top: var(--space-4); }
+}
+@media (max-width: 600px) {
+  #modal-account .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .account-key-list { column-gap: var(--space-2); }
+  .account-key-summary { align-content: space-between; }
+  #modal-account .account-fee-grid { column-gap: var(--space-2); }
+  #modal-account .modal-actions { gap: var(--space-2); }
+  #modal-account .modal-actions .btn { padding-inline: 10px; white-space: normal; }
+}
+@media (min-width: 375px) and (max-width: 600px) {
+  #modal-account :is(.account-limits, .account-identity) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: var(--space-2);
+  }
+  #modal-account .account-identity .field:nth-child(-n+2) { grid-column: 1 / -1; }
+}
+@media (max-width: 374px) {
+  #modal-account .modal-actions .btn-tinted { width: 100%; }
+  #modal-account .modal-actions .btn { flex-grow: 1; }
+}
+
+@media (max-height: 480px) {
+  #modal-account .modal-card { overflow: auto; }
+  #modal-account .account-body { flex-shrink: 0; overflow: visible; }
+}

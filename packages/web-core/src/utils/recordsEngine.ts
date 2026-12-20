@@ -312,7 +312,7 @@ export interface FilterableRecordRow {
 }
 
 function extractRecordMarkets(
-  row: FilterableRecordRow
+  row: Omit<FilterableRecordRow, 'strategy_ids'>
 ): Array<{ exchange?: string; symbol?: string; asset?: string }> {
   if (Array.isArray(row.leg_results) && row.leg_results.length) {
     const rb = Array.isArray(row.rollback_results) ? row.rollback_results : [];
@@ -376,6 +376,11 @@ export function matchesRecord(
     return false;
   }
 
+  return matchesRecordMarket(row, filters);
+}
+
+/** 根据交易所与币对匹配同一条腿，原始账本单行与策略组合共用币对归一化规则。 */
+export function matchesRecordMarket(row: Omit<FilterableRecordRow, 'strategy_ids'>, filters: Pick<RecordFilterSpec, 'venue' | 'query'>) {
   const normQuery = normalizeRecordPair(filters.query);
   if (!filters.venue && !normQuery) return true;
 

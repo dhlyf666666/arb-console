@@ -5,6 +5,8 @@
 export * from './types/shared';
 export * from './i18n/I18nContext';
 export * from './config/strategySpecs';
+export * from './config/tradeRecords';
+export * from './components/TradeRecords';
 export * from './utils/format';
 export * from './utils/webauthn';
 export * from './utils/totpQrSvg';
@@ -18,4 +20,5 @@ export * from './components/RecordStatus';
 export * from './components/PnlAmount';
 export * from './components/StrategyExecutionOverview';
 export * from './components/StrategyRecordsTable';
-export * from './components/StrategyStatusBanner';
+export * from './components/StrategyRecordList';
+export * from './components/StrategyStatus';

@@ -151,7 +151,7 @@ function StrategyPicker({ selection, onBack, onOpen }: {
     return '—';
   };
   return (
-    <div className="panel">
+    <>
       <div className="panel-header">
         <div>
           <h3 className="panel-title">{position.account_id} · {position.symbol} · {position.direction} {position.quantity}</h3>
@@ -194,7 +194,7 @@ function StrategyPicker({ selection, onBack, onOpen }: {
           </tbody>
         </table>
       </div>
-    </div>
+    </>
   );
 }
 
@@ -242,7 +242,7 @@ export function LedgerPositions({ positions, state, apiConfig, onOpenStrategyDet
   }
 
   return (
-    <div className="panel">
+    <>
       <div className="table-wrap">
         <table className="ledger-positions">
           <thead>
@@ -272,7 +272,7 @@ export function LedgerPositions({ positions, state, apiConfig, onOpenStrategyDet
           </tbody>
         </table>
       </div>
-    </div>
+    </>
   );
 }
 

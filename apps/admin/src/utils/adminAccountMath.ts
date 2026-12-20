@@ -70,11 +70,20 @@ export function resolveAccountRegionView(acc: Partial<ExchangeAccount>): {
 
 const ACCESS_FRESH_WINDOW_MS = 300_000;
 
-/** 按最近一次密钥核验结果展示访问状态，未核验与核验失败分开提示。 */
+/** 按最近一次密钥核验结果与语义分类展示访问状态，严格区分解密失败、瞬态超时与真实鉴权拒绝。 */
 export function evaluateAccountAccessStatus(
-  acc: Pick<ExchangeAccount, 'enabled' | 'environment' | 'has_api_key' | 'credential_access'>,
+  acc: Pick<
+    ExchangeAccount,
+    | 'enabled'
+    | 'environment'
+    | 'has_api_key'
+    | 'credentials_decryptable'
+    | 'credential_access'
+    | 'last_verify_outcome'
+    | 'last_verify_error'
+  >,
   isEn = false
-): { tone: AccountToneLevel; label: string } {
+): { tone: AccountToneLevel; label: string; hint?: string } {
   const tr = (zh: string, en: string) => (isEn ? en : zh);
   if (!acc.enabled) {
     return { tone: 'muted', label: tr('账户停用', 'Disabled') };
@@ -82,15 +91,36 @@ export function evaluateAccountAccessStatus(
   if (acc.environment === 'local_paper') {
     return { tone: 'muted', label: tr('无需验证', 'Not Required') };
   }
+  if (
+    acc.credentials_decryptable === false ||
+    acc.last_verify_outcome === 'decryption_failed'
+  ) {
+    return {
+      tone: 'warning',
+      label: tr('密钥需重存', 'Re-save Key'),
+      hint: tr('旧密文无法解密，请点编辑重填', 'Legacy ciphertext unreadable; edit to re-save'),
+    };
+  }
   const access = acc.credential_access;
   if (!access && !acc.has_api_key) {
     return { tone: 'muted', label: tr('未配置', 'Not Configured') };
+  }
+  if (acc.last_verify_outcome === 'transport_unreachable' && !access?.authenticated) {
+    return {
+      tone: 'warning',
+      label: tr('连接超时', 'Timeout'),
+      hint: acc.last_verify_error || tr('交易所接口超时，非密钥错误', 'Exchange timeout, not key error'),
+    };
   }
   if (!access?.checked_at_ms || access.authenticated == null) {
     return { tone: 'warning', label: tr('待验证', 'Unverified') };
   }
   if (!access.authenticated) {
-    return { tone: 'negative', label: tr('访问异常', 'Auth Failed') };
+    return {
+      tone: 'negative',
+      label: tr('访问异常', 'Auth Failed'),
+      hint: acc.last_verify_error || undefined,
+    };
   }
   if (Date.now() - access.checked_at_ms > ACCESS_FRESH_WINDOW_MS) {
     return { tone: 'warning', label: tr('待复查', 'Recheck Due') };

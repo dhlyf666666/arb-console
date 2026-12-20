@@ -539,6 +539,127 @@ const testExchangeAccount = {
   ws_user_stream_enabled: true,
 } as const;
 
+describe('账户编辑分段', () => {
+  it('整组凭据只显示一次核验提示，解密失败时直接显示重填字段', () => {
+    const props = { open: true, apiConfig: { apiOrigin: '', token: null }, onToast: vi.fn(), onSaved: vi.fn(), onClose: vi.fn() };
+    const rejected = { ...testExchangeAccount, credential_access: { authenticated: false, checked_at_ms: Date.now() } };
+    const { rerender } = render(<AccountModal {...props} editingAccount={rejected} />);
+    expect(screen.getAllByRole('status')).toHaveLength(1);
+    expect(screen.getByRole('status').textContent).toContain('上次验证未通过');
+    expect(screen.queryByRole('button', { name: /更换|清空/ })).toBeNull();
+    rerender(<AccountModal {...props} editingAccount={{ ...rejected, last_verify_outcome: 'transport_unreachable' }} />);
+    expect(screen.getByRole('status').textContent).toContain('连接超时');
+    rerender(<AccountModal {...props} editingAccount={{ ...rejected, credentials_decryptable: false }} />);
+    expect(screen.getByRole('status').textContent).toContain('无法读取已存密钥');
+    expect((screen.getByLabelText('API Secret') as HTMLInputElement).type).toBe('password');
+    expect(screen.queryByText(testExchangeAccount.api_key_masked)).toBeNull();
+  });
+
+  it('清空需要二次确认，取消保留原环境，确认只发送空凭据与本地模拟环境', async () => {
+    const onSaved = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+    const account = { ...testExchangeAccount, exchange: 'okx' as const, has_passphrase: true, version: 8 };
+    render(
+      <AccountModal open editingAccount={account} apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: null }}
+        onToast={vi.fn()} onSaved={onSaved} onClose={vi.fn()} />
+    );
+    const selectAction = (value: string) => fireEvent.change(screen.getByLabelText('密钥操作'), { target: { value } });
+    selectAction('replace');
+    fireEvent.change(screen.getByLabelText('OKX Passphrase'), { target: { value: 'draft' } });
+    selectAction('clear');
+    expect((screen.getByLabelText('网络环境') as HTMLSelectElement).value).toBe('local_paper');
+    expect(screen.queryByText('测试凭据与时钟偏移')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: '交易与费率' }));
+    expect(screen.queryByText('自动读取费率')).toBeNull();
+    expect((screen.getByLabelText('现货 Maker (bps)') as HTMLInputElement).value).toBe('2');
+    fireEvent.click(screen.getByText('清空并保存…'));
+    expect(screen.getByRole('alertdialog').textContent).toContain(account.account_id);
+    expect(document.activeElement?.id).toBe('btn-confirm-cancel');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect((screen.getByLabelText('网络环境') as HTMLSelectElement).value).toBe('mainnet');
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    selectAction('clear');
+    fireEvent.click(screen.getByText('清空并保存…'));
+    expect(fetchMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText('确认清空并保存'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, request] = fetchMock.mock.calls[0];
+    expect(url).toMatch(/accounts\?mode=edit$/);
+    expect(request?.method).toBe('PUT');
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      account_id: account.account_id,
+      environment: 'local_paper',
+      expected_version: 8,
+      clear_credentials: true,
+      raw_api_key: null,
+      raw_api_secret: null,
+      raw_passphrase: null,
+    });
+  });
+
+  it('只更新填写的凭据，留空时不会清除其他密钥或切换主网环境', async () => {
+    const onSaved = vi.fn();
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({ ok: true }));
+    render(
+      <AccountModal open editingAccount={testExchangeAccount} apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: null }}
+        onToast={vi.fn()} onSaved={onSaved} onClose={vi.fn()} />
+    );
+    fireEvent.change(screen.getByLabelText('密钥操作'), { target: { value: 'replace' } });
+    fireEvent.change(screen.getByLabelText('API Key'), { target: { value: 'draft' } });
+    fireEvent.click(screen.getByText('保存账户'));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledOnce());
+    const [, request] = fetchMock.mock.calls[0];
+    expect(JSON.parse(String(request?.body))).toMatchObject({
+      clear_credentials: false,
+      raw_api_key: 'draft',
+      raw_api_secret: null,
+      raw_passphrase: null,
+      environment: 'mainnet',
+    });
+  });
+
+  it('实盘与测试网费率只读展示自动同步状态，切换本地模拟后可编辑自定义费率', () => {
+    const { rerender } = render(
+      <AccountModal open editingAccount={{ ...testExchangeAccount, fee_source: 'exchange_api', fee_synced_at_ms: Date.now() }}
+        apiConfig={{ apiOrigin: '', token: null }}
+        onToast={vi.fn()} onSaved={vi.fn()} onClose={vi.fn()} />
+    );
+    expect(screen.getByRole('tab', { name: '账户与密钥', selected: true })).toBeTruthy();
+    expect(screen.getByText(testExchangeAccount.api_key_masked)).toBeTruthy();
+    const action = screen.getByLabelText('密钥操作');
+    fireEvent.change(action, { target: { value: 'replace' } });
+    expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('');
+    fireEvent.change(action, { target: { value: 'keep' } });
+    expect(screen.getByText(testExchangeAccount.api_key_masked)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('显示别名'), { target: { value: '主账户' } });
+    fireEvent.click(screen.getByRole('tab', { name: '交易与费率' }));
+    expect(screen.getByRole('tabpanel', { name: '交易与费率' })).toBeTruthy();
+    expect(screen.queryByText('自动读取费率')).toBeNull();
+    expect(screen.getByText('交易所自动同步')).toBeTruthy();
+    expect(screen.queryByLabelText('现货 Maker (bps)')).toBeNull();
+    expect(screen.getByText('2 bps')).toBeTruthy();
+    expect(screen.getByText('5 bps')).toBeTruthy();
+    expect(screen.getByText('1.5 bps')).toBeTruthy();
+    expect(screen.getByText('4.5 bps')).toBeTruthy();
+    fireEvent.keyDown(screen.getByRole('tab', { selected: true }), { key: 'ArrowLeft' });
+    expect((screen.getByLabelText('显示别名') as HTMLInputElement).value).toBe('主账户');
+    fireEvent.change(screen.getByLabelText('网络环境'), { target: { value: 'local_paper' } });
+    fireEvent.click(screen.getByRole('tab', { name: '交易与费率' }));
+    expect(screen.getByText('本地模拟自定义')).toBeTruthy();
+    expect((screen.getByLabelText('现货 Maker (bps)') as HTMLInputElement).value).toBe('2');
+    fireEvent.change(screen.getByLabelText('VIP 档位'), { target: { value: 'VIP1' } });
+    expect((screen.getByLabelText('VIP 档位') as HTMLInputElement).value).toBe('VIP1');
+    rerender(
+      <AccountModal open editingAccount={null} apiConfig={{ apiOrigin: '', token: null }}
+        onToast={vi.fn()} onSaved={vi.fn()} onClose={vi.fn()} />
+    );
+    expect(screen.getByRole('tab', { name: '账户与密钥', selected: true })).toBeTruthy();
+    expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('');
+  });
+});
+
 describe('实盘运行看板策略标识', () => {
   it('无持仓时按快照显示唯一启用实例，打开正确详情，停用或断开后移除旧名称', () => {
     const inspect = vi.fn();
@@ -554,7 +675,7 @@ describe('实盘运行看板策略标识', () => {
     );
     const { rerender } = render(board(instances));
     expect(screen.getByText('1 / 5 已启用')).toBeTruthy();
-    expect(screen.getByText('实盘运行中')).toBeTruthy();
+    expect(screen.getByText('实盘运行中').hasAttribute('title')).toBe(false);
     expect(screen.queryByText('实盘策略 0')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '实盘策略 3' }));
     expect(inspect).toHaveBeenCalledWith('live-3');
@@ -668,6 +789,20 @@ describe('交易所账户与密钥', () => {
     expect(evaluateAccountAccessStatus({ ...testExchangeAccount, environment: 'local_paper' }).label).toBe('无需验证');
     expect(evaluateAccountAccessStatus(testExchangeAccount).label).toBe('待验证');
     expect(evaluateAccountAccessStatus({ ...testExchangeAccount, credential_access: expired }).label).toBe('待复查');
+    expect(
+      evaluateAccountAccessStatus({
+        ...testExchangeAccount,
+        credentials_decryptable: false,
+        credential_access: { authenticated: false, checked_at_ms: Date.now() },
+      }).label
+    ).toBe('密钥需重存');
+    expect(
+      evaluateAccountAccessStatus({
+        ...testExchangeAccount,
+        last_verify_outcome: 'transport_unreachable',
+        last_verify_error: 'operation timed out',
+      }).label
+    ).toBe('连接超时');
   });
 
   it('账户页按编号关联占用信息，切换标签和刷新快照保留核验结果', () => {
@@ -1802,7 +1937,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     fireEvent.click(screen.getByText('测试凭据与时钟偏移'));
     await waitFor(() => {
       expect(accModalEl.querySelector('#account-verify-error')?.textContent).toContain('Invalid API-key');
-      expect(toasts.at(-1)?.isError).toBe(true);
+      expect(toasts).toHaveLength(0);
     });
 
     credReport = {
@@ -1816,7 +1951,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       expect(accModalEl.querySelector('#account-withdraw-warning')?.textContent).toContain(
         'Zero-Withdrawal-Key'
       );
-      expect(toasts.at(-1)?.isError).toBe(true);
+      expect(toasts).toHaveLength(0);
     });
     uAcc();
 
@@ -1907,7 +2042,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     );
     const envSel2 = paperEmptyEl.querySelectorAll('select')[1] as HTMLSelectElement;
     expect(envSel2.value).toBe('local_paper');
-    const keyInput = paperEmptyEl.querySelector('input[placeholder="未配置，请输入 API Key"]') as HTMLInputElement;
+    const keyInput = screen.getByLabelText('API Key') as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'new-bybit-key' } });
     expect(envSel2.value).toBe('mainnet');
     fireEvent.click(screen.getByText('保存账户'));

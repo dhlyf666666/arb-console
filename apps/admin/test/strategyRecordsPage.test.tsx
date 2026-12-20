@@ -221,6 +221,19 @@ describe('全部策略明细页 7 维完整列与切页隔离', () => {
     expect(firstRowCells).toHaveLength(6);
   });
 
+  it('策略明细刷新失败时保留已有归属，标记结果可能不完整', async () => {
+    const load = vi.fn()
+      .mockResolvedValueOnce(Response.json(sampleRecords))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+    vi.stubGlobal('fetch', load);
+    render(<I18nProvider><StrategyRecordsPage apiConfig={apiConfig} onOpenStrategyDetail={vi.fn()} /></I18nProvider>);
+    expect(await screen.findByText('ARB/USDT')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '刷新明细' }));
+    expect(await screen.findByText(/策略记录刷新失败/)).toBeTruthy();
+    expect(screen.getByText('ARB/USDT')).toBeTruthy();
+    expect(screen.getByRole('button', { name: /多档订单流领航共振/ })).toBeTruthy();
+  });
+
   it('明细接口返回空持仓时自动融合实时 WebSocket 账本持仓', async () => {
     vi.stubGlobal(
       'fetch',

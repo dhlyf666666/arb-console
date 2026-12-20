@@ -1,4 +1,4 @@
-import type { NavIcon } from '@arb/web-core';
+import { tradeRecordsPages, type NavIcon, type RecordViews } from '@arb/web-core';
 
 /**
  * 只读观测台 Apple HIG 双层级折叠侧边栏导航定义与模糊快捷跳转引擎（覆盖 5 大域 17 个只读页面）。
@@ -42,6 +42,7 @@ export interface DeskNavPageDefinition {
   zh: readonly [title: string, description: string];
   en: readonly [title: string, description: string];
   terms: string;
+  records?: RecordViews<DeskViewId>;
   tabs?: Record<string, DeskNavTabEntry>;
 }
 
@@ -81,22 +82,6 @@ export const DESK_MENU_GROUPS: readonly DeskNavGroupDefinition[] = [
         en: ['Live Strategy Monitor', 'Check live and trial strategies, worker latency and entry proximity.'],
         terms: '实盘监控 实盘策略实况 运行中 停机 卡片 策略详情 价差 套利 rtt live',
       },
-      {
-        view: 'desk-strategy-records',
-        groupId: 'dgrp-overview',
-        zh: ['全部策略明细', '按策略、交易所和币对筛选持仓、订单、成交与候选差价。'],
-        en: ['All Strategy Records', 'Filter positions, orders, executions and spreads by strategy, exchange or pair.'],
-        terms: '全部策略 汇总 策略总览 执行记录 影子策略 跨策略 交易明细',
-        tabs: {
-          positions: { zh: '当前持仓', en: 'Positions', terms: '对冲持仓 在途仓位 策略持仓 当前仓位 open positions' },
-          executions: { zh: '成交与回滚', en: 'Executions', terms: '回滚 回滚失败 策略成交 成交流水 交易记录 执行记录 双腿成交 rollback fills' },
-          history: { zh: '仓位历史', en: 'Position History', terms: '已平仓 历史持仓 历史仓位 平仓记录 closed' },
-          orders: { zh: '委托订单', en: 'Orders', terms: '策略订单 历史订单 挂单 撤单' },
-          trades: { zh: '交易所成交', en: 'Exchange Fills', terms: '成交记录 成交号 撮合 交易明细 trades' },
-          candidates: { zh: '候选差价', en: 'Candidate Spreads', terms: '候选价差 触发条件 开单门槛' },
-          balances: { zh: '现货余额', en: 'Spot Balances', terms: '账户余额 币种余额 现货持仓 钱包 可用资金' },
-        },
-      },
     ],
   },
   {
@@ -105,18 +90,10 @@ export const DESK_MENU_GROUPS: readonly DeskNavGroupDefinition[] = [
     zh: ['持仓与交易', '交易所账本、对冲风险、执行流水'],
     en: ['Positions & Trades', 'Ledger, hedges and executions'],
     pages: [
-      {
-        view: 'desk-exchange-ledger',
-        groupId: 'dgrp-portfolio',
-        zh: ['交易所账本', '核对交易所同步的合约仓位、委托订单和逐笔成交。'],
-        en: ['Exchange Ledger', 'Reconcile positions, orders and individual fills reported by the exchanges.'],
-        terms: '交易所订单与仓位 交易所持仓 账户持仓 真实仓位 对账 挂单 成交号 exchange ledger',
-        tabs: {
-          positions: { zh: '实时仓位', en: 'Positions', terms: '交易所持仓 账户持仓 合约持仓 实盘仓位' },
-          orders: { zh: '委托订单', en: 'Orders', terms: '交易所订单 挂单 撤单 历史订单 订单号 委托单' },
-          trades: { zh: '成交记录', en: 'Fills', terms: '交易所成交 交易流水 撮合成交 成交号 trades' },
-        },
-      },
+      ...tradeRecordsPages('dgrp-portfolio', {
+        strategy: 'desk-strategy-records',
+        ledger: 'desk-exchange-ledger',
+      }),
       {
         view: 'desk-derivatives',
         groupId: 'dgrp-portfolio',

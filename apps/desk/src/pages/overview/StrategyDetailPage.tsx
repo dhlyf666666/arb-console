@@ -7,7 +7,8 @@ import {
   PnlAmount,
   RecordStatus,
   StrategyExecutionOverview,
-  StrategyStatusBanner,
+  StrategyStatusHint,
+  StrategyTitle,
   bpsToPctText,
   classifyExecutionKind,
   fmtDateTime,
@@ -146,19 +147,18 @@ export default function StrategyDetailPage({
         <button id="strategy-back" type="button" className="btn btn-xs" onClick={onBack}>
           ← {t('返回列表', 'Back')}
         </button>
-        <h2>{item.name}</h2>
-        <span className="tag tag-cyan mono">{instanceId}</span>
-        <span className="muted mono">{item.assigned_node_id || '—'}</span>
+        <StrategyTitle
+          id="strategy-state-strip"
+          item={item}
+          status={st}
+          metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(item.stage ?? '', isEn)}`}
+        />
         <button type="button" className="btn btn-xs btn-tinted" onClick={() => onOpenGuide(archKey)}>
           {t('策略说明', 'Strategy Guide')}
         </button>
       </div>
 
-      <StrategyStatusBanner
-        id="strategy-state-strip"
-        status={st}
-        metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(item.stage ?? '', isEn)}`}
-      />
+      <StrategyStatusHint status={st} detail />
 
       <StrategyExecutionOverview item={item} fallbackOpenCount={totalOpenCount} />
 

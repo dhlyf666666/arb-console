@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import type { RecordViews } from '../config/tradeRecords';
+import { RecordFiltersProvider, RecordSourceSwitch } from './TradeRecords';
 import { useI18n } from '../i18n/I18nContext';
 
 // 同一组线性图标用于侧栏、移动导航和工具栏。
@@ -37,10 +39,15 @@ interface Caption {
   en: readonly [string, string];
 }
 
+interface Page<V extends string> extends Caption {
+  view: V;
+  records?: RecordViews<V>;
+}
+
 interface Section<V extends string> extends Caption {
   id: string;
   icon: NavIcon;
-  pages: readonly (Caption & { view: V })[];
+  pages: readonly Page<V>[];
 }
 
 interface Match<V> {
@@ -55,7 +62,7 @@ interface Match<V> {
 interface Navigation<V extends string> {
   product: string;
   groups: readonly Section<V>[];
-  current: Caption & { view: V; groupId: string };
+  current: Page<V> & { groupId: string };
   search: (query: string) => Match<V>[];
   navigate: (view: V, tab?: string) => void;
   counts: Partial<Record<V, number | undefined>>;
@@ -64,6 +71,8 @@ interface Navigation<V extends string> {
 
 interface FrameProps<V extends string> extends Navigation<V> {
   shortcuts: { view: V; icon: NavIcon; label: string }[];
+  /** 查看详情时传 null，收起列表的来源切换。 */
+  pageTab?: string | null;
   toolbar: React.ReactNode;
   children: React.ReactNode;
 }
@@ -71,6 +80,7 @@ interface FrameProps<V extends string> extends Navigation<V> {
 /** 按当前页面定位分组，点击分组标题可以收起或切换。 */
 function GroupMenu<V extends string>({ current, groups, navigate, counts }: Navigation<V>) {
   const { lang } = useI18n();
+  const active = current.records?.strategy ?? current.view;
   const [expanded, setExpanded] = useState(current.groupId);
   useEffect(() => setExpanded(current.groupId), [current.view, current.groupId]);
 
@@ -85,9 +95,10 @@ function GroupMenu<V extends string>({ current, groups, navigate, counts }: Navi
           <span className="disclosure-arrow" aria-hidden="true" />
         </button>
         <div id={group.id} hidden={!open}>
-          {group.pages.map(item => (
+          {group.pages.filter(item => item.view !== item.records?.ledger).map(item => (
             <button type="button" className="nav-item-btn" data-view={item.view} key={item.view}
-              aria-current={current.view === item.view ? 'page' : undefined} onClick={() => navigate(item.view)}>
+              aria-current={active === item.view ? 'page' : undefined}
+              onClick={() => navigate(active === item.view ? current.view : item.view)}>
               {item[lang][0]}
               {counts[item.view] != null && <span className="nav-count">{counts[item.view]}</span>}
             </button>
@@ -156,6 +167,9 @@ export function ConsoleFrame<V extends string>(props: FrameProps<V>) {
   const drawer = useRef<HTMLDialogElement>(null);
   const content = useRef<HTMLElement>(null);
   const group = props.groups.find(item => item.id === props.current.groupId)!;
+  const { current, pageTab } = props;
+  const menuView = current.records?.strategy ?? current.view;
+  const title = group.pages.find(page => page.view === menuView)![lang][0];
   const openDrawer = () => setMobileOpen(true);
   const close = () => drawer.current?.close();
   const navigate = (view: V, tab?: string) => {
@@ -194,17 +208,21 @@ export function ConsoleFrame<V extends string>(props: FrameProps<V>) {
           {props.toolbar}
         </header>
         <main className="workspace" ref={content}>
-          <div className="page-heading">
+          <div className={current.records ? 'page-heading records-heading' : 'page-heading'}>
             <span>{group[lang][0]}</span><span aria-hidden="true">/</span>
-            <h1 title={props.current[lang][1]}>{props.current[lang][0]}</h1>
+            <h1 title={current[lang][1]}>{title}</h1>
+            {current.records && pageTab !== null && (
+              <RecordSourceSwitch views={current.records} active={current.view} tab={pageTab}
+                hint={current[lang][1]} navigate={navigate} />
+            )}
           </div>
-          {props.children}
+          {current.records ? <RecordFiltersProvider>{props.children}</RecordFiltersProvider> : props.children}
         </main>
       </div>
       <nav className="mobile-nav" aria-label={t('常用页面', 'Shortcuts')}>
         {props.shortcuts.map(item => (
-          <button type="button" key={item.view} onClick={() => navigate(item.view)}
-            aria-current={props.current.view === item.view ? 'page' : undefined}>
+          <button type="button" key={item.view} onClick={() => navigate(menuView === item.view ? current.view : item.view)}
+            aria-current={menuView === item.view ? 'page' : undefined}>
             <ConsoleIcon name={item.icon} />{item.label}
           </button>
         ))}

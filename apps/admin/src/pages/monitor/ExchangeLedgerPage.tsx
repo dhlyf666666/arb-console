@@ -4,10 +4,11 @@
 
 import React, { useMemo, useState } from 'react';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
-import { computeRealizedCashLedger, fmtDateTime, fmtNum, useI18n, usePageTab } from '@arb/web-core';
-import type { DashboardStatePayload, DeskPublicPosition } from '../../types/domain';
+import { computeRealizedCashLedger, fmtDateTime, fmtNum, useI18n, LedgerRecords } from '@arb/web-core';
+import type { AdminExchangeLedgerView, DashboardStatePayload, DeskPublicPosition } from '../../types/domain';
 import { LedgerPositions } from './LedgerPositions';
 
+/** 展示实仓账本，手动同步始终覆盖全部启用账户。 */
 export default function ExchangeLedgerPage({
   state,
   apiConfig,
@@ -21,16 +22,10 @@ export default function ExchangeLedgerPage({
   onOpenStrategyDetail: (instanceId: string, position: DeskPublicPosition) => void;
   onToast: (msg: string, isError?: boolean) => void;
 }): React.ReactElement {
-  const { isEn, t } = useI18n();
-  const [venueFilter, setVenueFilter] = useState('all');
+  const { t } = useI18n();
   const [syncing, setSyncing] = useState(false);
 
   const ledger = state?.exchange_ledger;
-  const cashSummary = useMemo(
-    () => computeRealizedCashLedger(ledger, isEn),
-    [ledger, isEn]
-  );
-
   const triggerSync = async () => {
     setSyncing(true);
     try {
@@ -46,193 +41,142 @@ export default function ExchangeLedgerPage({
     }
   };
 
-  const positions = (ledger?.positions ?? []).filter(
-    (p) => venueFilter === 'all' || String(p.exchange).toLowerCase() === venueFilter
-  );
-  const orders = (ledger?.orders ?? []).filter(
-    (o) => venueFilter === 'all' || String(o.exchange).toLowerCase() === venueFilter
-  );
-  const trades = (ledger?.trades ?? []).filter(
-    (tr) => venueFilter === 'all' || String(tr.exchange).toLowerCase() === venueFilter
-  );
-
-  const tabs = [
-    ['positions', `${t('实时仓位', 'Positions')} (${positions.length})`],
-    ['orders', `${t('委托订单', 'Orders')} (${orders.length})`],
-    ['trades', `${t('成交记录', 'Trades')} (${trades.length})`],
-  ] as const;
-  const [section, setSection] = usePageTab(tabs);
   return (
-    <section id="view-adm-exchange-ledger" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-      <div className="kpi-grid">
-        <div className="kpi-card">
-          <span className="kpi-label">{t('主网永续结算净盈亏', 'Mainnet Perp Realized Net')}</span>
-          <div className={`kpi-value ${cashSummary.netTone}`}>{cashSummary.netText}</div>
-          <div className="kpi-sub">{cashSummary.breakdownText}</div>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('同步在途合约仓位', 'Synced Open Positions')}</span>
-          <div className="kpi-value">{ledger?.open_positions_count ?? ledger?.positions?.length ?? '—'}</div>
-          <div className="kpi-sub">{t('最近同步', 'Last sync')} {fmtDateTime(ledger?.last_synced_at_ms)}</div>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('当前挂单 / 历史委托', 'Open / Total Orders')}</span>
-          <div className="kpi-value">
-            {ledger?.open_orders_count ?? 0} / {ledger?.total_orders_count ?? orders.length}
-          </div>
-        </div>
-        <div className="kpi-card">
-          <span className="kpi-label">{t('逐笔成交明细条数', 'Synced Fills')}</span>
-          <div className="kpi-value">{ledger?.total_trades_count ?? trades.length}</div>
-        </div>
+    <LedgerRecords id="view-adm-exchange-ledger" ledger={ledger}
+      actions={
+        <button type="button" className="btn btn-xs btn-tinted" disabled={syncing} onClick={triggerSync}>
+          {syncing ? t('同步中…', 'Syncing…') : t('同步全部账户', 'Sync all accounts')}
+        </button>
+      }
+      summary={<LedgerSummary ledger={ledger} />}
+      positions={rows => (
+        <LedgerPositions positions={rows} state={state} apiConfig={apiConfig} onOpenStrategyDetail={onOpenStrategyDetail} />
+      )}
+      orders={rows => <Orders orders={rows} />}
+      trades={rows => <Trades trades={rows} />} />
+  );
+}
+
+/** 账本总计覆盖全部账户，和下方筛选后的记录数分开显示。 */
+function LedgerSummary({ ledger }: { ledger?: AdminExchangeLedgerView }) {
+  const { t, isEn } = useI18n();
+  const cash = useMemo(() => computeRealizedCashLedger(ledger, isEn), [ledger, isEn]);
+  return (
+    <details className="records-summary">
+      <summary>
+        <span>{t('全部账户汇总', 'All accounts')}</span>
+        <span>{t('主网永续净盈亏', 'Mainnet perp net PnL')} <strong className={cash.netTone}>{cash.netText}</strong></span>
+        <span>{t('最近同步', 'Last sync')} {fmtDateTime(ledger?.last_synced_at_ms)}</span>
+      </summary>
+      <div>
+        <span>{t('合约持仓', 'Positions')} {ledger?.open_positions_count ?? ledger?.positions?.length ?? '—'}</span>
+        <span>{t('当前挂单', 'Open orders')} {ledger?.open_orders_count ?? '—'}</span>
+        <span>{t('历史委托', 'Total orders')} {ledger?.total_orders_count ?? ledger?.orders?.length ?? '—'}</span>
+        <span>{t('逐笔成交', 'Fills')} {ledger?.total_trades_count ?? ledger?.trades?.length ?? '—'}</span>
+        <span>{cash.breakdownText}</span>
       </div>
+    </details>
+  );
+}
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <div className="segmented">
-          {tabs.map(([k, labelTxt]) => (
-            <button
-              key={k}
-              type="button"
-              data-sec={k}
-              className={`seg-btn ${section === k ? 'is-active' : ''}`}
-              onClick={() => setSection(k)}
-            >
-              {labelTxt}
-            </button>
-          ))}
-        </div>
+/** 展示当前页的交易所委托。 */
+function Orders({ orders }: { orders: NonNullable<AdminExchangeLedgerView['orders']>[number][] }) {
+  const { t } = useI18n();
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>{t('更新时间', 'Updated')}</th>
+            <th>{t('账户 / 交易所', 'Account / Venue')}</th>
+            <th>{t('币对 / 方向', 'Pair / Side')}</th>
+            <th>{t('委托价 / 成交均价', 'Price / Avg')}</th>
+            <th>{t('已成 / 委托量', 'Filled / Orig')}</th>
+            <th>{t('状态', 'Status')}</th>
+          </tr>
+        </thead>
+        <tbody id="adm-exl-orders-tbody">
+          {orders.length > 0 ? (
+            orders.map((o) => (
+              <tr key={o.uid || `${o.exchange}-${o.account_id || ''}-${o.order_id || `${o.symbol}-${o.updated_at_ms}`}`}>
+                <td className="mono muted">{fmtDateTime(o.updated_at_ms || o.created_at_ms)}</td>
+                <td className="mono">
+                  {String(o.exchange).toUpperCase()} · {o.account_id || '—'}
+                </td>
+                <td>
+                  <strong>{o.symbol}</strong> · {String(o.side).toUpperCase()}
+                </td>
+                <td className="mono">
+                  ${fmtNum(o.price, 4)} / ${fmtNum(o.avg_fill_price, 4)}
+                </td>
+                <td className="mono">
+                  {o.executed_qty} / {o.orig_qty}
+                </td>
+                <td>
+                  <span className="tag">{o.status}</span>
+                </td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={6} className="muted">
+                {t('暂无委托订单', 'No synced orders')}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
-        <div style={{ display: 'flex', gap: 8 }}>
-          <select
-            className="nav-search-input"
-            value={venueFilter}
-            onChange={(e) => setVenueFilter(e.target.value)}
-          >
-            <option value="all">{t('全部交易所', 'All Exchanges')}</option>
-            {['binance', 'okx', 'bybit', 'hyperliquid', 'hotcoin', 'astralx'].map((ex) => (
-              <option key={ex} value={ex}>
-                {ex.toUpperCase()}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="btn btn-xs btn-primary"
-            disabled={syncing}
-            onClick={triggerSync}
-          >
-            {syncing ? t('同步中...', 'Syncing...') : t('立即同步交易所账本', 'Sync Now')}
-          </button>
-        </div>
-      </div>
-
-      {section === 'positions' ? (
-        <LedgerPositions
-          key={venueFilter}
-          positions={positions}
-          state={state}
-          apiConfig={apiConfig}
-          onOpenStrategyDetail={onOpenStrategyDetail}
-        />
-      ) : null}
-
-      {section === 'orders' ? (
-        <div className="panel">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('更新时间', 'Updated')}</th>
-                  <th>{t('账户 / 交易所', 'Account / Venue')}</th>
-                  <th>{t('币对 / 方向', 'Pair / Side')}</th>
-                  <th>{t('委托价 / 成交均价', 'Price / Avg')}</th>
-                  <th>{t('已成 / 委托量', 'Filled / Orig')}</th>
-                  <th>{t('状态', 'Status')}</th>
-                </tr>
-              </thead>
-              <tbody id="adm-exl-orders-tbody">
-                {orders.length > 0 ? (
-                  orders.slice(0, 100).map((o) => (
-                    <tr key={o.uid || `${o.exchange}-${o.account_id || ''}-${o.order_id || `${o.symbol}-${o.updated_at_ms}`}`}>
-                      <td className="mono muted">{fmtDateTime(o.updated_at_ms || o.created_at_ms)}</td>
-                      <td className="mono">
-                        {String(o.exchange).toUpperCase()} · {o.account_id || '—'}
-                      </td>
-                      <td>
-                        <strong>{o.symbol}</strong> · {String(o.side).toUpperCase()}
-                      </td>
-                      <td className="mono">
-                        ${fmtNum(o.price, 4)} / ${fmtNum(o.avg_fill_price, 4)}
-                      </td>
-                      <td className="mono">
-                        {o.executed_qty} / {o.orig_qty}
-                      </td>
-                      <td>
-                        <span className="tag">{o.status}</span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={6} className="muted">
-                      {t('暂无委托订单', 'No synced orders')}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null}
-
-      {section === 'trades' ? (
-        <div className="panel">
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>{t('成交时间', 'Time')}</th>
-                  <th>{t('账户 / 交易所', 'Account / Venue')}</th>
-                  <th>{t('币对 / 角色', 'Pair / Role')}</th>
-                  <th>{t('成交价 × 数量', 'Price × Qty')}</th>
-                  <th>{t('手续费', 'Fee')}</th>
-                  <th>{t('平仓盈亏', 'Realized PnL')}</th>
-                </tr>
-              </thead>
-              <tbody id="adm-exl-trades-tbody">
-                {trades.length > 0 ? (
-                  trades.slice(0, 100).map((tr) => (
-                    <tr key={tr.uid || `${tr.exchange}-${tr.account_id || ''}-${tr.trade_id || `${tr.symbol}-${tr.timestamp_ms}`}`}>
-                      <td className="mono muted">{fmtDateTime(tr.timestamp_ms)}</td>
-                      <td className="mono">
-                        {String(tr.exchange).toUpperCase()} · {tr.account_id || '—'}
-                      </td>
-                      <td>
-                        <strong>{tr.symbol}</strong> · {String(tr.side).toUpperCase()} ({tr.role || '—'})
-                      </td>
-                      <td className="mono">
-                        ${fmtNum(tr.price, 4)} × {tr.qty}
-                      </td>
-                      <td className="mono">
-                        {fmtNum(tr.fee, 5)} {tr.fee_asset}
-                      </td>
-                      <td className={`mono ${Number(tr.realized_pnl_usd) >= 0 ? 'pos' : 'neg'}`}>
-                        ${fmtNum(tr.realized_pnl_usd, 4)}
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={6} className="muted">
-                      {t('暂无成交明细', 'No synced fills')}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      ) : null}
-    </section>
+/** 展示当前页的交易所逐笔成交。 */
+function Trades({ trades }: { trades: NonNullable<AdminExchangeLedgerView['trades']>[number][] }) {
+  const { t } = useI18n();
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>{t('成交时间', 'Time')}</th>
+            <th>{t('账户 / 交易所', 'Account / Venue')}</th>
+            <th>{t('币对 / 角色', 'Pair / Role')}</th>
+            <th>{t('成交价 × 数量', 'Price × Qty')}</th>
+            <th>{t('手续费', 'Fee')}</th>
+            <th>{t('平仓盈亏', 'Realized PnL')}</th>
+          </tr>
+        </thead>
+        <tbody id="adm-exl-trades-tbody">
+          {trades.length > 0 ? (
+            trades.map((tr) => (
+              <tr key={tr.uid || `${tr.exchange}-${tr.account_id || ''}-${tr.trade_id || `${tr.symbol}-${tr.timestamp_ms}`}`}>
+                <td className="mono muted">{fmtDateTime(tr.timestamp_ms)}</td>
+                <td className="mono">
+                  {String(tr.exchange).toUpperCase()} · {tr.account_id || '—'}
+                </td>
+                <td>
+                  <strong>{tr.symbol}</strong> · {String(tr.side).toUpperCase()} ({tr.role || '—'})
+                </td>
+                <td className="mono">
+                  ${fmtNum(tr.price, 4)} × {tr.qty}
+                </td>
+                <td className="mono">
+                  {fmtNum(tr.fee, 5)} {tr.fee_asset}
+                </td>
+                <td className={`mono ${Number(tr.realized_pnl_usd) >= 0 ? 'pos' : 'neg'}`}>
+                  ${fmtNum(tr.realized_pnl_usd, 4)}
+                </td>
+              </tr>
+            ))
+          ) : (
+            <tr>
+              <td colSpan={6} className="muted">
+                {t('暂无成交明细', 'No synced fills')}
+              </td>
+            </tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }

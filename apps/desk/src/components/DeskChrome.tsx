@@ -10,18 +10,19 @@ export function DeskFrame(props: {
   navigate: (view: DeskViewId, tab?: string) => void;
   state: DeskStatePayload | null;
   toolbar: ReactNode;
+  pageTab?: string | null;
   children: ReactNode;
 }) {
   const { t } = useI18n();
   const { state } = props;
   return (
-    <ConsoleFrame<DeskViewId> product="Desk" current={props.current}
+    <ConsoleFrame<DeskViewId> product="Desk" current={props.current} pageTab={props.pageTab}
       groups={DESK_MENU_GROUPS} search={findDeskMenuMatches} navigate={props.navigate}
       counts={{ 'desk-live-monitor': state?.live_strategies?.length }}
       shortcuts={[
         { view: 'desk-overview', icon: 'chart', label: t('收益', 'Returns') },
         { view: 'desk-live-monitor', icon: 'live', label: t('实盘', 'Live') },
-        { view: 'desk-exchange-ledger', icon: 'wallet', label: t('账本', 'Ledger') },
+        { view: 'desk-strategy-records', icon: 'wallet', label: t('交易', 'Trades') },
         { view: 'desk-shields', icon: 'shield', label: t('风险', 'Risk') },
       ]}
       systemInfo={

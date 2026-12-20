@@ -1,7 +1,7 @@
-import type { NavIcon } from '@arb/web-core';
+import { tradeRecordsPages, type NavIcon, type RecordViews } from '@arb/web-core';
 
 /**
- * 管理台 Apple HIG 双层级侧边栏导航定义与模糊快捷跳转引擎（覆盖全部 7 大域 29 个单一职责页面）。
+ * 管理端菜单按使用任务分组，页面标识用于订阅、搜索和刷新定位。
  */
 
 export type AdminGroupId =
@@ -16,21 +16,21 @@ export type AdminGroupId =
 export type AdminViewId =
   | 'adm-overview'
   | 'adm-live-monitor'
-  | 'adm-opportunities'
   | 'adm-strategy-records'
   | 'adm-exchange-ledger'
-  | 'adm-market'
-  | 'adm-funding'
   | 'adm-instances'
+  | 'adm-wizard'
+  | 'adm-backtest'
+  | 'adm-opportunities'
   | 'adm-leaderboard'
   | 'adm-quant-ml'
-  | 'adm-backtest'
-  | 'adm-wizard'
   | 'adm-accounts'
   | 'adm-catalog'
-  | 'adm-rules'
   | 'adm-precision'
+  | 'adm-rules'
   | 'adm-subscriptions'
+  | 'adm-market'
+  | 'adm-funding'
   | 'adm-wallets'
   | 'adm-treasury'
   | 'adm-hedge'
@@ -56,6 +56,7 @@ export interface NavPageDefinition {
   zh: readonly [title: string, description: string];
   en: readonly [title: string, description: string];
   terms: string;
+  records?: RecordViews<AdminViewId>;
   tabs?: Record<string, NavTabEntry>;
 }
 
@@ -71,8 +72,8 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
   {
     id: 'sgrp-monitor',
     icon: 'live',
-    zh: ['实盘监控', '全景净值、策略状态、持仓与盘口'],
-    en: ['Live Monitoring', 'NAV, strategies, positions and books'],
+    zh: ['实盘监控', '收益、运行状态与交易记录'],
+    en: ['Live Monitoring', 'Performance, live status and trading records'],
     pages: [
       {
         view: 'adm-overview',
@@ -88,62 +89,17 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
         en: ['Live Strategy Monitor', 'Check live and trial strategies, worker latency and entry proximity.'],
         terms: '实盘监控 实盘策略实况 运行中 停机 策略监控 统计明细 策略详情 价差 套利 rtt live',
       },
-      {
-        view: 'adm-opportunities',
-        groupId: 'sgrp-monitor',
-        zh: ['实时套利机会', '按算法查看最新信号、交易路径、扣费后价差和预估收益。'],
-        en: ['Live Arbitrage Opportunities', 'Filter signals by algorithm and review routes, net spreads and returns.'],
-        terms: '套利机会 实时信号 算法 价差 币种 买卖路径 opportunities signals spread',
-      },
-      {
-        view: 'adm-strategy-records',
-        groupId: 'sgrp-monitor',
-        zh: ['全部策略明细', '按策略、交易所和币对筛选持仓、订单、成交与候选差价。'],
-        en: ['All Strategy Records', 'Filter positions, orders, executions and spreads by strategy, exchange or pair.'],
-        terms: '全部策略 汇总 策略总览 执行记录 影子策略 跨策略 交易明细',
-        tabs: {
-          positions: { zh: '当前持仓', en: 'Positions', terms: '对冲持仓 在途仓位 策略持仓 当前仓位 open positions' },
-          executions: { zh: '成交与回滚', en: 'Executions', terms: '回滚 回滚失败 策略成交 成交流水 交易记录 执行记录 双腿成交 rollback fills' },
-          history: { zh: '仓位历史', en: 'Position History', terms: '已平仓 历史持仓 历史仓位 平仓记录 closed' },
-          orders: { zh: '委托订单', en: 'Orders', terms: '策略订单 历史订单 挂单 撤单' },
-          trades: { zh: '交易所成交', en: 'Exchange Fills', terms: '成交记录 成交号 撮合 交易明细 trades' },
-          candidates: { zh: '候选差价', en: 'Candidate Spreads', terms: '候选价差 触发条件 开单门槛' },
-          balances: { zh: '现货余额', en: 'Spot Balances', terms: '账户余额 币种余额 现货持仓 钱包 可用资金' },
-        },
-      },
-      {
-        view: 'adm-exchange-ledger',
-        groupId: 'sgrp-monitor',
-        zh: ['交易所账本', '核对交易所同步的合约仓位、委托订单和逐笔成交。'],
-        en: ['Exchange Ledger', 'Reconcile positions, orders and individual fills reported by the exchanges.'],
-        terms: '交易所订单与仓位 交易所持仓 账户持仓 真实仓位 对账 挂单 成交号 exchange ledger',
-        tabs: {
-          positions: { zh: '实时仓位', en: 'Positions', terms: '交易所持仓 账户持仓 合约持仓 实盘仓位' },
-          orders: { zh: '委托订单', en: 'Orders', terms: '交易所订单 挂单 撤单 历史订单 订单号 委托单' },
-          trades: { zh: '成交记录', en: 'Fills', terms: '交易所成交 交易流水 撮合成交 成交号 trades' },
-        },
-      },
-      {
-        view: 'adm-market',
-        groupId: 'sgrp-monitor',
-        zh: ['实时买卖盘口', '对比六所现货与永续最优买一、卖一及中间价点差。'],
-        en: ['Live Order Books', 'Compare best bids, asks and mid-price spreads across venues.'],
-        terms: '实时盘口 买卖盘口 orderbook bbo',
-      },
-      {
-        view: 'adm-funding',
-        groupId: 'sgrp-monitor',
-        zh: ['永续资金费率', '查看六所永续合约单次资金费率与折合年化收益率。'],
-        en: ['Perpetual Funding Rates', 'Inspect perpetual funding rates and annualized APR across venues.'],
-        terms: '资金费率 年化费率 funding apr',
-      },
+      ...tradeRecordsPages('sgrp-monitor', {
+        strategy: 'adm-strategy-records',
+        ledger: 'adm-exchange-ledger',
+      }),
     ],
   },
   {
     id: 'sgrp-strategies',
     icon: 'bolt',
-    zh: ['策略管理与评估', '策略配置、信号表现、回测'],
-    en: ['Strategy Management', 'Setup, signals and backtests'],
+    zh: ['策略管理与评估', '策略部署、历史回测与信号评估'],
+    en: ['Strategy Management', 'Deployment, backtests and signal evaluation'],
     pages: [
       {
         view: 'adm-instances',
@@ -151,6 +107,27 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
         zh: ['策略列表', '新建、配置或启停策略，打开单套策略查看运行详情。'],
         en: ['Strategy List', 'Create, configure, start or stop strategies and inspect individual results.'],
         terms: '策略管理 策略编辑 新建策略 影子策略 策略详情 停止策略 启动策略 新增策略',
+      },
+      {
+        view: 'adm-wizard',
+        groupId: 'sgrp-strategies',
+        zh: ['部署向导与模板', '选择策略模板，设置资金和运行阶段，创建策略实例。'],
+        en: ['Strategy Wizard & Templates', 'Choose a template, set capital and stage, and create a strategy.'],
+        terms: '策略模板 模板配置 从模板添加 预设 沙盘 模拟盘 模拟演练 配置引导 设置向导 新手 入门 paper setup guide',
+      },
+      {
+        view: 'adm-backtest',
+        groupId: 'sgrp-strategies',
+        zh: ['历史回测', '输入延迟和手续费假设，比较不同条件下的策略回测结果。'],
+        en: ['Backtests', 'Compare simulated strategy returns under different latency and fee assumptions.'],
+        terms: '模拟收益 历史收益 手续费率 backtest',
+      },
+      {
+        view: 'adm-opportunities',
+        groupId: 'sgrp-strategies',
+        zh: ['实时套利机会', '按算法查看候选信号、套利路径和预估收益。'],
+        en: ['Live Arbitrage Opportunities', 'Filter signals by algorithm and review routes, net spreads and returns.'],
+        terms: '套利机会 实时信号 算法 价差 币种 买卖路径 opportunities signals spread',
       },
       {
         view: 'adm-leaderboard',
@@ -166,44 +143,26 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
         en: ['Model Performance', 'Check model training, simulated win rate and returns after fees at expiry.'],
         terms: 'AI 验真 模型训练 量化验真 GBDT 样本 特征 预测 parquet',
       },
-      {
-        view: 'adm-backtest',
-        groupId: 'sgrp-strategies',
-        zh: ['历史回测', '输入延迟和手续费假设，比较不同条件下的策略回测结果。'],
-        en: ['Backtests', 'Compare simulated strategy returns under different latency and fee assumptions.'],
-        terms: '模拟收益 历史收益 手续费率 backtest',
-      },
-      {
-        view: 'adm-wizard',
-        groupId: 'sgrp-strategies',
-        zh: ['部署向导与模板', '按 18 大策略适用场景一键从预设模板创建策略实例。'],
-        en: ['Strategy Wizard & Templates', 'Instantiate strategies from 18 scenario-guided preset templates.'],
-        terms: '沙盘 模拟盘 模板配置 向导',
-        tabs: {
-          drills: { zh: '模拟演练', en: 'Simulations', terms: '模拟演练 模拟演练台 插针 故障 异常回滚 paper' },
-          templates: { zh: '策略模板', en: 'Templates', terms: '模板 策略模板 常用套利方案 从模板添加 预设' },
-          guide: { zh: '配置引导', en: 'Setup Guide', terms: '新手 设置向导 配置步骤 入门' },
-        },
-      },
     ],
   },
   {
     id: 'sgrp-exchanges',
     icon: 'wallet',
-    zh: ['交易所与币对', '账户密钥、币对规则、行情订阅'],
-    en: ['Exchanges & Pairs', 'API keys, pairs and feeds'],
+    zh: ['交易所与币对', '账户密钥、币对规则与市场行情'],
+    en: ['Exchanges & Pairs', 'Accounts, pair rules and market data'],
     pages: [
       {
         view: 'adm-accounts',
         groupId: 'sgrp-exchanges',
-        zh: ['交易所账户与密钥', '查看 API 密钥访问结果和检查时间，单独核对网络延迟。'],
-        en: ['Exchange Accounts & Keys', 'Check API key access and verification time separately from network latency.'],
-        terms: '交易所账户 交易所账户管理',
+        zh: ['交易所账户与密钥', '管理账户和密钥，核对访问状态、手续费率及账户池占用。'],
+        en: ['Exchange Accounts & Keys', 'Check key access, trading fees and account pool usage.'],
+        terms: '交易所账户管理 行情数据源 行情源 模拟行情 实盘行情 feed mode',
         tabs: {
-          access: { zh: '账户与密钥', en: 'Accounts & Keys', terms: '密钥 密钥访问 API Key 秘钥 联通 连通性 连接 测试密钥 鉴权 权限 验证 绑定账户' },
-          fees: { zh: '手续费率', en: 'Fees', terms: '手续费率 费率 手续费优惠 等级 VIP 现货手续费 合约吃单费' },
-          network: { zh: '网络测速', en: 'Network', terms: '网络测速 网络延迟 网络与时间同步 推荐地区 测速校准 服务器时区 RTT' },
-          feeds: { zh: '行情状态', en: 'Feeds', terms: '行情状态 行情源 模拟行情 行情连接 实盘行情' },
+          access: {
+            zh: '交易所账户', en: 'Exchange Accounts',
+            terms: '账户与密钥 密钥访问 API Key 秘钥 联通 连通性 连接 测试密钥 鉴权 权限 验证 绑定账户 合约费率 手续费率 VIP 时钟偏移 诊断',
+          },
+          pool: { zh: '账户池占用', en: 'Account Pool', terms: '占用策略 账户占用 重复配置 账户分配' },
         },
       },
       {
@@ -211,25 +170,21 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
         groupId: 'sgrp-exchanges',
         zh: ['币对上架目录', '对比各交易所的现货、永续上架情况，查找共同支持的币对。'],
         en: ['Listed Pairs', 'Compare spot and perpetual listings across exchanges.'],
-        terms: '目录 上架',
-        tabs: {
-          pairs: { zh: '币对列表', en: 'Trading Pairs', terms: '币对列表 币对矩阵 上架矩阵 交易对 查询币种 上币 下架 跨所 共同上架' },
-          sync: { zh: '同步状态', en: 'Sync Status', terms: '同步状态 币对同步矩阵 目录同步 交易所同步 单独同步 全部同步 数据源' },
-        },
-      },
-      {
-        view: 'adm-rules',
-        groupId: 'sgrp-exchanges',
-        zh: ['币对白名单', '设置可交易的币对、授权账户、允许方向和单笔上限。'],
-        en: ['Pair Permissions', 'Set allowed pairs, accounts, trade directions and order limits.'],
-        terms: '币池 币对规则 黑名单 路径 下单金额 交易对 开关 白名单',
+        terms: '币对列表 币对矩阵 上架矩阵 交易对 查询币种 上币 下架 跨所 共同上架 同步状态 币对同步 目录同步 交易所同步 全部同步 trading pairs sync status',
       },
       {
         view: 'adm-precision',
         groupId: 'sgrp-exchanges',
-        zh: ['交易精度查询', '查询并校准最小报价变动、最小下单量和合约面值。'],
+        zh: ['交易精度查询', '查询合约乘数，校准价格、数量步长和最小下单量。'],
         en: ['Trading Precision', 'Inspect and calibrate tick sizes, minimum quantities and contract values.'],
         terms: '币对精度 数量精度 价格精度 步长 tick lot',
+      },
+      {
+        view: 'adm-rules',
+        groupId: 'sgrp-exchanges',
+        zh: ['币对路由规则', '为币对选择现货和永续账户池，配置深度与阈值。'],
+        en: ['Pair Routing Rules', 'Set spot and perpetual account pools, depth and thresholds by pair.'],
+        terms: '币对白名单 币池 币对规则 路由 交易对 开关 账户池 阈值覆盖 Pair Permissions',
       },
       {
         view: 'adm-subscriptions',
@@ -237,6 +192,20 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
         zh: ['行情订阅', '设置默认盘口深度和连接上限，查看当前订阅的币对和频道。'],
         en: ['Market Data Subscriptions', 'Set book depth and connection limits, then inspect active subscriptions.'],
         terms: '行情订阅设置 WS WebSocket 深度 频道 盘口订阅 行情连接',
+      },
+      {
+        view: 'adm-market',
+        groupId: 'sgrp-exchanges',
+        zh: ['实时买卖盘口', '对比六所现货与永续最优买一、卖一及中间价点差。'],
+        en: ['Live Order Books', 'Compare best bids, asks and mid-price spreads across venues.'],
+        terms: '实时盘口 买卖盘口 行情 买一 卖一 orderbook bbo',
+      },
+      {
+        view: 'adm-funding',
+        groupId: 'sgrp-exchanges',
+        zh: ['永续资金费率', '对比各交易所的永续资金费率、折合年化收益率和下次结算时间。'],
+        en: ['Perpetual Funding Rates', 'Inspect perpetual funding rates and annualized APR across venues.'],
+        terms: '资金费率 年化费率 结算时间 funding apr',
       },
     ],
   },

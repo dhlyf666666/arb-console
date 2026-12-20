@@ -317,7 +317,7 @@ export function App(): React.ReactElement {
 
   return (
     <>
-      <DeskFrame current={pageMeta} navigate={handleSelectView} state={deskState}
+      <DeskFrame current={pageMeta} pageTab={detail ? null : pageTabs.selected} navigate={handleSelectView} state={deskState}
         toolbar={
           <DeskTopToolbar
             session={session}

@@ -35,6 +35,21 @@ function AccessCell({ account }: { account: ExchangeAccount }) {
       {account.credential_access?.checked_at_ms != null && (
         <div className="muted mono">{fmtDateTime(account.credential_access.checked_at_ms)}</div>
       )}
+      {access.hint && (
+        <div
+          className="muted"
+          title={access.hint}
+          style={{
+            fontSize: 'var(--text-caption-2, 11px)',
+            maxWidth: 220,
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {access.hint}
+        </div>
+      )}
     </td>
   );
 }
@@ -122,9 +137,17 @@ function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
       </td>
       <td className="mono" style={{ fontSize: 'var(--text-caption-1)' }}>
         <div>{t('合约', 'Perp')} M:{account.perp_maker_bps} / T:{account.perp_taker_bps} bps</div>
-        <div className="muted">
+        <div
+          className="muted"
+          title={account.fee_synced_at_ms
+            ? `${t('最近自动同步', 'Last auto-sync')}: ${new Date(account.fee_synced_at_ms).toLocaleString()}`
+            : undefined}
+        >
           {t('现货', 'Spot')} M:{account.spot_maker_bps} / T:{account.spot_taker_bps} bps
           {account.vip_tier ? ` · ${account.vip_tier}` : ''}
+          {account.environment !== 'local_paper' && account.fee_source === 'exchange_api'
+            ? ` · ${t('自动', 'Auto')}`
+            : ''}
         </div>
       </td>
       <td>

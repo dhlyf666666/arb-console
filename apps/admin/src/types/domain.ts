@@ -155,9 +155,17 @@ export interface DetectedAccountFeeProfile {
   source: string;
 }
 
+export type CredentialVerifyOutcome =
+  | 'verified'
+  | 'auth_rejected'
+  | 'transport_unreachable'
+  | 'decryption_failed'
+  | 'incomplete_config';
+
 export interface CredentialVerifyReport {
   exchange: ExchangeId;
   environment: string;
+  outcome?: CredentialVerifyOutcome;
   authenticated: boolean;
   spot_ready: boolean;
   perp_ready: boolean;
@@ -183,12 +191,16 @@ export interface ExchangeAccount {
   credentials_decryptable?: boolean;
   api_key_masked: string;
   credential_access: { authenticated: boolean; checked_at_ms: number } | null;
+  last_verify_outcome?: CredentialVerifyOutcome | null;
+  last_verify_error?: string | null;
   withdraw_permission_warning: boolean;
   spot_enabled?: boolean;
   perp_enabled?: boolean;
   max_leverage?: number;
   margin_mode: 'cross' | 'isolated' | 'unified_trading_account';
   vip_tier?: string;
+  fee_source?: 'exchange_api' | 'venue_default' | 'paper_custom' | string;
+  fee_synced_at_ms?: number | null;
   platform_token_fee_discount?: boolean;
   spot_maker_bps: string | number;
   spot_taker_bps: string | number;
