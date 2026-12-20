@@ -144,6 +144,17 @@ export interface ActiveSessionView {
 
 export type ExchangeEnvironment = 'mainnet' | 'exchange_testnet' | 'local_paper';
 
+export interface DetectedAccountFeeProfile {
+  vip_tier?: string | null;
+  spot_maker_bps?: string | number | null;
+  spot_taker_bps?: string | number | null;
+  perp_maker_bps?: string | number | null;
+  perp_taker_bps?: string | number | null;
+  max_orders_per_sec?: number | null;
+  rest_weight_per_min?: number | null;
+  source: string;
+}
+
 export interface CredentialVerifyReport {
   exchange: ExchangeId;
   environment: string;
@@ -157,6 +168,7 @@ export interface CredentialVerifyReport {
   summary: string;
   detail: string;
   error?: string;
+  detected_fees?: DetectedAccountFeeProfile | null;
 }
 
 export interface ExchangeAccount {
@@ -166,20 +178,27 @@ export interface ExchangeAccount {
   environment: ExchangeEnvironment;
   enabled: boolean;
   has_api_key: boolean;
+  has_api_secret?: boolean;
+  has_passphrase?: boolean;
+  credentials_decryptable?: boolean;
   api_key_masked: string;
   credential_access: { authenticated: boolean; checked_at_ms: number } | null;
   withdraw_permission_warning: boolean;
-  spot_enabled: boolean;
-  perp_enabled: boolean;
-  max_leverage: number;
-  margin_mode: 'cross' | 'isolated';
+  spot_enabled?: boolean;
+  perp_enabled?: boolean;
+  max_leverage?: number;
+  margin_mode: 'cross' | 'isolated' | 'unified_trading_account';
+  vip_tier?: string;
+  platform_token_fee_discount?: boolean;
   spot_maker_bps: string | number;
   spot_taker_bps: string | number;
   perp_maker_bps: string | number;
   perp_taker_bps: string | number;
-  order_rate_limit_per_sec: number;
-  query_rate_limit_per_sec: number;
-  ws_user_stream_enabled: boolean;
+  max_orders_per_sec?: number;
+  rest_weight_per_min?: number;
+  order_rate_limit_per_sec?: number;
+  query_rate_limit_per_sec?: number;
+  ws_user_stream_enabled?: boolean;
   clock_offset_ms?: number | null;
   version?: number;
 }

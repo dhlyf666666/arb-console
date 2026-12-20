@@ -1907,7 +1907,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     );
     const envSel2 = paperEmptyEl.querySelectorAll('select')[1] as HTMLSelectElement;
     expect(envSel2.value).toBe('local_paper');
-    const keyInput = paperEmptyEl.querySelector('input[placeholder="留空保持原加密凭据不变"]') as HTMLInputElement;
+    const keyInput = paperEmptyEl.querySelector('input[placeholder="未配置，请输入 API Key"]') as HTMLInputElement;
     fireEvent.change(keyInput, { target: { value: 'new-bybit-key' } });
     expect(envSel2.value).toBe('mainnet');
     fireEvent.click(screen.getByText('保存账户'));

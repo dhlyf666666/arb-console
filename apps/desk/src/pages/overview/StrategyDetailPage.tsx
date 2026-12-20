@@ -99,9 +99,7 @@ export default function StrategyDetailPage({
   );
 
   const myHedges = (state?.positions ?? []).filter(
-    (p) =>
-      p.status === 'open' &&
-      (!p.opening_strategy_ids?.length || p.opening_strategy_ids.includes(instanceId))
+    (p) => p.status === 'open' && Boolean(p.opening_strategy_ids?.includes(instanceId))
   );
   const reconciled = reconcileLivePositions(myHedges, state?.wallets, state?.exchange_ledger, isEn);
 

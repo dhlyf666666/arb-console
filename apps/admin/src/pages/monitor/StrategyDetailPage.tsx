@@ -408,10 +408,11 @@ export default function StrategyDetailPage({
   );
   const orders = ledger?.order_history ?? [];
   const trades = ledger?.trade_history ?? [];
-  const executions =
+  const executions = (
     ledger?.executions && ledger.executions.length > 0
       ? ledger.executions
-      : (liveItem.recent_executions ?? []);
+      : (liveItem.recent_executions ?? [])
+  ).filter((ex) => !ex.execution_instance_id || ex.execution_instance_id === instanceId);
   const candidates = liveItem.recent_candidates ?? [];
 
   const ledgerTabLabel =
@@ -847,7 +848,7 @@ function StrategyPerps({ positions, source, loaded, busy, onClose }: {
   return (
     <div className="panel">
       <div className="panel-header">
-        <h3 className="panel-title">{t('关联交易所永续实仓', 'Scoped Perpetual Positions')}</h3>
+        <h3 className="panel-title">{t('当前策略永续实仓', 'Strategy Perpetual Positions')}</h3>
         {source && loaded && !match && (
           <span className="tag tag-warning">
             {t('当前策略范围内未找到原仓位', 'Original position not found in scope')} · {source.account_id} · {source.symbol} {source.direction}
@@ -926,7 +927,7 @@ function StrategySpotInventory({
   return (
     <div className="panel">
       <div className="panel-header">
-        <h3 className="panel-title">{t('关联账户非稳定币现货库存', 'Scoped Base Spot Inventory')}</h3>
+        <h3 className="panel-title">{t('当前策略现货库存', 'Strategy Base Spot Inventory')}</h3>
       </div>
       <div className="table-wrap">
         <table>

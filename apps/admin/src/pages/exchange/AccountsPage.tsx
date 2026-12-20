@@ -120,8 +120,12 @@ function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
           <div className="muted">{t('时钟偏移', 'Clock drift')} {account.clock_offset_ms} ms</div>
         )}
       </td>
-      <td className="mono">
-        M:{account.perp_maker_bps} / T:{account.perp_taker_bps} bps
+      <td className="mono" style={{ fontSize: 'var(--text-caption-1)' }}>
+        <div>{t('合约', 'Perp')} M:{account.perp_maker_bps} / T:{account.perp_taker_bps} bps</div>
+        <div className="muted">
+          {t('现货', 'Spot')} M:{account.spot_maker_bps} / T:{account.spot_taker_bps} bps
+          {account.vip_tier ? ` · ${account.vip_tier}` : ''}
+        </div>
       </td>
       <td>
         <div style={{ display: 'flex', gap: 6 }}>
@@ -150,22 +154,38 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
     try {
       const res = await adminApiFetch<{
         ok: boolean;
+        authenticated?: boolean;
+        withdraw_enabled_warning?: boolean;
         clock_offset_ms?: number;
         summary?: string;
         message?: string;
+        error?: string;
+        report?: { server_clock_offset_ms?: number };
       }>(
         apiConfig,
         `/api/admin/accounts/${encodeURIComponent(acc.account_id)}/diagnostics`,
         { method: 'POST', body: '{}' }
       );
-      onToast(
-        res.summary ||
-          res.message ||
-          t(
-            `${acc.label} 诊断通过 (时钟偏移 ${res.clock_offset_ms ?? 0}ms)`,
-            `${acc.label} healthy (clock drift ${res.clock_offset_ms ?? 0}ms)`
-          )
-      );
+      const driftMs = res.clock_offset_ms ?? res.report?.server_clock_offset_ms ?? 0;
+      const isAbnormal = res.authenticated === false || res.withdraw_enabled_warning === true;
+      if (isAbnormal) {
+        onToast(
+          res.summary ||
+            res.error ||
+            res.message ||
+            t(`${acc.label} 密钥诊断异常`, `${acc.label} credential check failed`),
+          true
+        );
+      } else {
+        onToast(
+          res.summary ||
+            res.message ||
+            t(
+              `${acc.label} 诊断通过 (时钟偏移 ${driftMs}ms)`,
+              `${acc.label} healthy (clock drift ${driftMs}ms)`
+            )
+        );
+      }
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
