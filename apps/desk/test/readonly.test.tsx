@@ -996,4 +996,93 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
     expect(emptyEl.textContent).toContain('暂无已平仓记录');
     unmountEmpty();
   });
+
+  it('separates pure spot and directional perp strategy detail views on Desk', () => {
+    const { container: spotEl, unmount: unmountSpot } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="spot-arb"
+          state={{
+            live_strategies: [
+              {
+                instance_id: 'spot-arb',
+                name: '纯现货跨所',
+                archetype: 'spatial_taker_taker',
+                stage: 'shadow_paper',
+                enabled: true,
+                uses_spot: true,
+                uses_perp: false,
+              },
+            ],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(spotEl.textContent).not.toContain('关联永续实仓');
+    expect(spotEl.textContent).not.toContain('关联对冲组合');
+    expect(spotEl.textContent).not.toContain('已平仓历史');
+    expect(spotEl.textContent).toContain('成交与回滚');
+    unmountSpot();
+
+    const { container: perpEl, unmount: unmountPerp } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="dir-perp"
+          state={{
+            live_strategies: [
+              {
+                instance_id: 'dir-perp',
+                name: '波段单腿永续 CTA',
+                archetype: 'quant_mtf_trend_trailing',
+                stage: 'canary_live',
+                enabled: true,
+                uses_spot: false,
+                uses_perp: true,
+              },
+            ],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(perpEl.textContent).toContain('关联永续实仓');
+    expect(perpEl.textContent).not.toContain('关联对冲组合');
+    unmountPerp();
+  });
+
+  it('renders structured cause and resolution in Desk StrategyStatusBanner', () => {
+    const { container, unmount } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="paused-live"
+          state={{
+            live_strategies: [
+              {
+                instance_id: 'paused-live',
+                name: '旧实盘实例',
+                archetype: 'quant_mtf_trend_trailing',
+                stage: 'production_live',
+                enabled: true,
+                pause_new_orders: true,
+                status_code: 'paused_new_orders',
+                status_reason_zh: '尚未绑定样本外校准模型封条',
+                status_resolution_zh: '请点击「仅停用策略」并删除旧实例',
+              },
+            ],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(container.textContent).toContain('暂停新单');
+    expect(container.textContent).toContain('当前原因：');
+    expect(container.textContent).toContain('尚未绑定样本外校准模型封条');
+    expect(container.textContent).toContain('解决办法：');
+    expect(container.textContent).toContain('请点击「仅停用策略」并删除旧实例');
+    unmount();
+  });
 });

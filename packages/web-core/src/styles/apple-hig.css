@@ -600,6 +600,13 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 .strategy-detail .tag { white-space: normal; }
 .strategy-detail .alert-banner:is(.tone-pos, .tone-muted) { color: var(--label-2); background: var(--bg-1); border-color: var(--separator); }
 .strategy-detail .tone-pos strong { color: var(--accent-green); }
+.strategy-status-banner { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.strategy-status-banner-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+.strategy-status-banner-title { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.strategy-status-banner-meta { color: var(--label-2); font-size: var(--text-caption-1); }
+.strategy-status-banner-body { display: grid; gap: 4px; font-size: var(--text-footnote); line-height: 1.45; }
+.strategy-status-banner-key { font-weight: 600; }
+.strategy-status-hint { margin-top: 4px; max-width: 44ch; font-size: var(--text-caption-1); line-height: 1.4; color: var(--label-2); }
 .position-list td:last-child { text-align: right; }
 .position-list .row-actions { flex-wrap: nowrap; }
 .position-history .tag { margin-inline-start: var(--space-2); }

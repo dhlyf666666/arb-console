@@ -1,6 +1,6 @@
 /**
- * 量化特征仓（50 列 Snappy Parquet）与 GBDT 自进化训练门禁单页（`adm-quant`）：
- * 对齐 `GET /api/admin/quant/feature-store`、`POST /api/admin/quant/auto-train` 与短效票据 Parquet 下载接口。
+ * 量化特征仓（50 列 Snappy Parquet）、专职采集舰队（`arb-data-node`）与 OSS 归档管控单页（`adm-quant`）：
+ * 对齐 `GET /api/admin/quant/feature-store`、`GET /api/admin/quant/lake/presign` 与 `POST /api/admin/quant/auto-train`。
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -9,8 +9,32 @@ import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import { validateAdminApiOriginInput } from '../../config/apiOrigin';
 import type {
   DashboardStatePayload,
+  DataLakeStatusView,
+  DiskWatermarkStateView,
   FeatureStoreStatusView,
+  LakeArchivedObjectView,
 } from '../../types/domain';
+
+function watermarkLabel(
+  wm: DiskWatermarkStateView | undefined,
+  t: (zh: string, en: string) => string
+): { text: string; badgeClass: string } {
+  if (wm === 'critical_pause_tape') {
+    return { text: t('≥85% 已熔断暂停录盘口', '≥85% Tape Paused'), badgeClass: 'badge badge-err' };
+  }
+  if (wm === 'elevated_evict_verified') {
+    return { text: t('70% 提前回收已验签分片', '70% Evicting Verified'), badgeClass: 'badge badge-warn' };
+  }
+  return { text: t('正常 (<70%)', 'Normal (<70%)'), badgeClass: 'badge badge-ok' };
+}
+
+function fmtSizeMb(bytes: number | undefined): string {
+  const b = bytes ?? 0;
+  if (b >= 1024 * 1024) {
+    return `${fmtNum(b / (1024 * 1024), 2)} MB`;
+  }
+  return `${fmtNum(b / 1024, 1)} KB`;
+}
 
 export default function QuantMlPage({
   state,
@@ -25,15 +49,22 @@ export default function QuantMlPage({
 }): React.ReactElement {
   const { t } = useI18n();
   const [fetchedStore, setFetchedStore] = useState<FeatureStoreStatusView | null>(null);
+  const [fetchedLake, setFetchedLake] = useState<DataLakeStatusView | null>(null);
   const [busy, setBusy] = useState(false);
 
   const loadFeatureStore = useCallback(async () => {
     try {
-      const res = await adminApiFetch<{
-        ok?: boolean;
-        feature_store?: FeatureStoreStatusView;
-      } & FeatureStoreStatusView>(apiConfig, '/api/admin/quant/feature-store');
+      const res = await adminApiFetch<
+        {
+          ok?: boolean;
+          feature_store?: FeatureStoreStatusView;
+          data_lake?: DataLakeStatusView;
+        } & FeatureStoreStatusView
+      >(apiConfig, '/api/admin/quant/feature-store');
       setFetchedStore(res.feature_store ?? res);
+      if (res.data_lake) {
+        setFetchedLake(res.data_lake);
+      }
     } catch {
       // 回退至实时状态快照
     }
@@ -44,7 +75,9 @@ export default function QuantMlPage({
   }, [loadFeatureStore]);
 
   const store = fetchedStore ?? state?.quant_feature_store;
+  const lake = fetchedLake ?? state?.data_lake;
   const ml = store?.ml_auto_train;
+  const wmBadge = watermarkLabel(lake?.watermark_state, t);
 
   const triggerTrain = async () => {
     setBusy(true);
@@ -53,7 +86,12 @@ export default function QuantMlPage({
         method: 'POST',
         body: JSON.stringify({ action: 'train_now' }),
       });
-      onToast(t('已触发 15 分钟隔离带 GBDT 原位重训练与 OOS 门禁评估', 'Purged-embargo GBDT training triggered'));
+      onToast(
+        t(
+          '已派发 15 分钟隔离带 GBDT 重训练与 OOS 门禁评估',
+          'Dispatched purged-embargo GBDT training'
+        )
+      );
       onRefresh();
       await loadFeatureStore();
     } catch (err) {
@@ -88,11 +126,36 @@ export default function QuantMlPage({
     }
   };
 
+  const downloadLakeObject = async (obj: LakeArchivedObjectView) => {
+    try {
+      const res = await adminApiFetch<{ ok: boolean; url: string; expires_in_secs: number }>(
+        apiConfig,
+        `/api/admin/quant/lake/presign?key=${encodeURIComponent(obj.object_key)}`
+      );
+      const link = document.createElement('a');
+      link.href = res.url;
+      link.download = obj.file_name;
+      link.rel = 'noopener';
+      link.target = '_blank';
+      link.click();
+      onToast(
+        t(
+          `已签发 ${res.expires_in_secs}s OSS 预签名直链下载 ${obj.file_name}`,
+          `Issued ${res.expires_in_secs}s OSS presigned URL for ${obj.file_name}`
+        )
+      );
+    } catch {
+      await downloadParquetFile(obj.file_name);
+    }
+  };
+
   return (
     <section id="view-adm-quant" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="kpi-grid">
         <div className="kpi-card">
-          <span className="kpi-label">{t('50 列 Parquet 成熟落盘样本数', 'Flushed Parquet Samples')}</span>
+          <span className="kpi-label">
+            {t('50 列 Parquet 成熟落盘样本数', 'Flushed Parquet Samples')}
+          </span>
           <div className="kpi-value">{store?.matured_rows_flushed_total ?? 0}</div>
           <div className="kpi-sub">
             {t('待对齐窗口: ', 'Pending Horizon: ')}
@@ -101,8 +164,12 @@ export default function QuantMlPage({
           </div>
         </div>
         <div className="kpi-card">
-          <span className="kpi-label">{t('当前激活 GBDT 模型代数', 'Active GBDT Generation')}</span>
-          <div className="kpi-value">Gen #{ml?.active_generation ?? 0}</div>
+          <span className="kpi-label">
+            {t('当前激活 GBDT 模型代数', 'Active GBDT Generation')}
+          </span>
+          <div className="kpi-value">
+            Gen #{Math.max(ml?.active_generation ?? 0, lake?.active_gbdt_generation ?? 0)}
+          </div>
           <div className="kpi-sub">
             {ml?.gate_passed
               ? t('已通过 OOS 统计门禁', 'OOS Gate Passed')
@@ -132,29 +199,145 @@ export default function QuantMlPage({
 
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">{t('Apache Arrow / Parquet 特征文件与原位训练管控', 'Columnar Parquet Feature Store & In-Process Trainer')}</h3>
-          <button type="button" className="btn btn-xs btn-primary" disabled={busy} onClick={triggerTrain}>
-            {busy ? t('训练评估中...', 'Training...') : t('立即触发重训练与 OOS 验真', 'Train & Evaluate Now')}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <h3 className="panel-title">
+              {t(
+                'OSS 统一数据湖与专职采集舰队 (arb-data-node)',
+                'OSS Data Lake & Dedicated Ingestion Nodes'
+              )}
+            </h3>
+            <span className={wmBadge.badgeClass}>{wmBadge.text}</span>
+          </div>
+          <span className="mono muted" style={{ fontSize: 12 }}>
+            {lake?.oss_enabled
+              ? lake.oss_bucket_masked || 'OSS Enabled'
+              : t('OSS 未启用（本地缓冲模式）', 'OSS Disabled (Local Spool)')}
+            {' · '}
+            {t('97 列 Top-20 + ±10~100bps 剖面', '97-col Top-20 + ±10~100bps')}
+            {' · '}
+            {t('在线节点 ', 'Online ')}
+            {lake?.online_data_nodes ?? 0}
+            {' · '}
+            {t('已归档 ', 'Archived ')}
+            {lake?.total_uploaded_objects ?? 0} ({fmtSizeMb(lake?.total_uploaded_bytes)})
+            {' · '}
+            {t('待传 ', 'Spool ')}
+            {fmtSizeMb(lake?.total_spool_pending_bytes)}
+          </span>
+        </div>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>{t('采集节点 / 地域', 'Node / Region')}</th>
+                <th>{t('主采租约 (Epoch / 交易所)', 'Lease (Epoch / Venues)')}</th>
+                <th>{t('已录盘口 / 丢帧', 'Recorded / Dropped')}</th>
+                <th>{t('已验签上传 / 磁盘水位', 'Verified Uploads / Disk')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(lake?.data_nodes ?? []).length > 0 ? (
+                (lake?.data_nodes ?? []).map((node) => {
+                  const nw = watermarkLabel(node.watermark_state, t);
+                  return (
+                    <tr key={node.node_id}>
+                      <td className="mono">
+                        {node.node_id} · {node.region} ({node.status})
+                      </td>
+                      <td className="mono">
+                        #{node.lease_epoch} ·{' '}
+                        {node.assigned_exchanges.length > 0
+                          ? node.assigned_exchanges.join(', ')
+                          : t('热备待命', 'Standby')}
+                      </td>
+                      <td className="mono">
+                        {node.recorded_book_frames_total} / {node.dropped_tape_frames_total}
+                      </td>
+                      <td className="mono">
+                        {node.crc64_verified_total} ({fmtSizeMb(node.uploaded_bytes_total)}) ·{' '}
+                        {fmtNum(node.disk_used_pct, 1)}% <span className={nw.badgeClass}>{nw.text}</span>
+                      </td>
+                    </tr>
+                  );
+                })
+              ) : (
+                <tr>
+                  <td colSpan={4} className="muted">
+                    {t(
+                      '暂无在线 arb-data-node 采集节点；执行节点 (arb-worker) 已物理剥离 Parquet 写盘与 OSS 权限。',
+                      'No online arb-data-node registered; execution workers remain disk-free and OSS-isolated.'
+                    )}
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div className="panel">
+        <div className="panel-header">
+          <h3 className="panel-title">
+            {t(
+              'OSS 已验签归档对象与 60s 预签名下载',
+              'Verified OSS Lake Objects & 60s Presigned Downloads'
+            )}
+          </h3>
+          <button
+            type="button"
+            className="btn btn-xs btn-primary"
+            disabled={busy}
+            onClick={triggerTrain}
+          >
+            {busy
+              ? t('训练评估中...', 'Training...')
+              : t('触发重训练与 OOS 验真', 'Train & Evaluate Now')}
           </button>
         </div>
         <div className="table-wrap">
           <table>
             <thead>
               <tr>
-                <th>{t('Parquet 分片文件名', 'File Name')}</th>
-                <th>{t('样本行数', 'Rows')}</th>
-                <th>{t('文件大小 / 更新时间', 'Size / Modified')}</th>
-                <th>{t('下载', 'Download')}</th>
+                <th>{t('数据集 / 文件名', 'Dataset / File Name')}</th>
+                <th>{t('行数 / 校验', 'Rows / Verification')}</th>
+                <th>{t('大小 / 时间', 'Size / Created')}</th>
+                <th>{t('操作', 'Action')}</th>
               </tr>
             </thead>
             <tbody>
-              {(store?.files ?? []).length > 0 ? (
+              {(lake?.recent_objects ?? []).length > 0 ? (
+                (lake?.recent_objects ?? []).map((obj) => (
+                  <tr key={obj.object_key}>
+                    <td className="mono">
+                      <span className="badge">{obj.dataset}</span> {obj.file_name}
+                    </td>
+                    <td className="mono">
+                      {obj.rows_count} ·{' '}
+                      <span className={obj.verified_on_oss ? 'badge badge-ok' : 'badge badge-warn'}>
+                        {obj.verified_on_oss ? 'CRC64 OK' : t('待验签', 'Pending')}
+                      </span>
+                    </td>
+                    <td className="mono">
+                      {fmtSizeMb(obj.size_bytes)} · {fmtDateTime(obj.created_at_ms)}
+                    </td>
+                    <td>
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-tinted"
+                        onClick={() => downloadLakeObject(obj)}
+                      >
+                        {t('下载预签名直链', 'Download URL')}
+                      </button>
+                    </td>
+                  </tr>
+                ))
+              ) : (store?.files ?? []).length > 0 ? (
                 (store?.files ?? []).map((f) => (
                   <tr key={f.file_name}>
                     <td className="mono">{f.file_name}</td>
                     <td className="mono">{f.rows_count}</td>
                     <td className="mono">
-                      {fmtNum(f.size_bytes / 1024, 1)} KB · {fmtDateTime(f.modified_at_ms)}
+                      {fmtSizeMb(f.size_bytes)} · {fmtDateTime(f.modified_at_ms)}
                     </td>
                     <td>
                       <button
@@ -170,7 +353,10 @@ export default function QuantMlPage({
               ) : (
                 <tr>
                   <td colSpan={4} className="muted">
-                    {t('正在实时采样 50 维盘口微观特征，满批次自动刷写 Snappy Parquet 文件', 'Accumulating live 50-column orderbook features in memory buffer...')}
+                    {t(
+                      '正在实时采样 50 维盘口微观特征与 L2 深度，满批次自动原子封片并验签上传 OSS。',
+                      'Accumulating live 50-column features and L2 tape prior to atomic OSS upload...'
+                    )}
                   </td>
                 </tr>
               )}

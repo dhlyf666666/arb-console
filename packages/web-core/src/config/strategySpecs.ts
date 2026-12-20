@@ -93,6 +93,61 @@ export function getArchetypeLabel(key: string, isEn = false): string {
   return (dict as Record<string, string>)[key] || key;
 }
 
+/** 策略交易品种与持仓生命周期边界，与后端 `StrategyArchetype` 判定保持 1:1 一致。 */
+export interface StrategyInstrumentScope {
+  usesSpot: boolean;
+  usesPerp: boolean;
+  unhedgedPerpOnly: boolean;
+}
+
+export const ARCHETYPE_INSTRUMENT_SCOPE: Record<StrategyArchetype, StrategyInstrumentScope> = {
+  // 纯现货策略（无永续仓位与对冲平仓周期）
+  spatial_taker_taker: { usesSpot: true, usesPerp: false, unhedgedPerpOnly: false },
+  auto_graph_triangular: { usesSpot: true, usesPerp: false, unhedgedPerpOnly: false },
+  stablecoin_bridge_fx: { usesSpot: true, usesPerp: false, unhedgedPerpOnly: false },
+  vip_volume_rebalance_assist: { usesSpot: true, usesPerp: false, unhedgedPerpOnly: false },
+  // 现货 + 永续双腿策略
+  derivatives_funding_lifecycle: { usesSpot: true, usesPerp: true, unhedgedPerpOnly: false },
+  dislocation_wick_sniper: { usesSpot: true, usesPerp: true, unhedgedPerpOnly: false },
+  // 纯永续对冲套利策略
+  spatial_maker_taker: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: false },
+  perp_spatial_taker: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: false },
+  perp_basis_mean_reversion: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: false },
+  cross_perp_funding_arb: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: false },
+  lead_lag_maker_basis_mr: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: false },
+  // 单腿方向性/做市纯永续量化策略
+  quant_xs_momentum: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_obi_reversal: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_vol_breakout: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_ml_gbdt: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_hl_cascade: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_funding_snapback: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_ofi_lead_lag: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_adaptive_grid: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_pair_mean_reversion: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_bollinger_limit_fade: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_as_market_maker: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_mtf_trend_trailing: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_oi_funding_squeeze: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+  quant_cvd_absorption_divergence: { usesSpot: false, usesPerp: true, unhedgedPerpOnly: true },
+};
+
+/**
+ * 解析策略实例涉及的交易市场边界，优先采用服务端返回的 `uses_spot`/`uses_perp` 权威标记。
+ * 运行时快照尚未到达前按 `archetype` 静态映射回退，缺省仅开放永续视图以避免误闪现货变现操作。
+ */
+export function resolveStrategyInstrumentScope(
+  archetype?: string | null,
+  runtimeFlags?: { uses_spot?: boolean; uses_perp?: boolean } | null
+): StrategyInstrumentScope {
+  const spec = archetype ? ARCHETYPE_INSTRUMENT_SCOPE[archetype as StrategyArchetype] : undefined;
+  return {
+    usesSpot: runtimeFlags?.uses_spot ?? spec?.usesSpot ?? false,
+    usesPerp: runtimeFlags?.uses_perp ?? spec?.usesPerp ?? true,
+    unhedgedPerpOnly: spec?.unhedgedPerpOnly ?? false,
+  };
+}
+
 export function getStageLabel(stage: string, isEn = false): string {
   const zh: Record<string, string> = {
     backtest: '仅回测',

@@ -441,7 +441,10 @@ export interface InstanceLiveMonitorView {
   status_code?: string;
   status_reason_zh?: string | null;
   status_reason_en?: string | null;
+  status_resolution_zh?: string | null;
+  status_resolution_en?: string | null;
   pause_new_orders?: boolean;
+  pause_new_orders_cause?: string | null;
   allocated_capital_usd?: string | number;
   order_notional_usd?: string | number;
   min_net_spread_bps?: string | number;
@@ -871,6 +874,76 @@ export interface FeatureStoreStatusView {
   ml_auto_train?: MlAutoTrainStatusView;
 }
 
+export type LakeDatasetKindView =
+  | 'orderbook_l2'
+  | 'market_aux'
+  | 'feature_store'
+  | 'models'
+  | 'trade_outcomes';
+
+export type DiskWatermarkStateView =
+  | 'normal'
+  | 'elevated_evict_verified'
+  | 'critical_pause_tape';
+
+export interface IngestionShardLeaseView {
+  node_id: string;
+  lease_epoch: number;
+  assigned_exchanges: ExchangeId[];
+  lease_ttl_ms: number;
+  issued_at_ms: number;
+}
+
+export interface LakeArchivedObjectView {
+  object_key: string;
+  file_name: string;
+  dataset: LakeDatasetKindView;
+  region: string;
+  node_id: string;
+  rows_count: number;
+  size_bytes: number;
+  crc64_ecma: string;
+  sha256_hex: string;
+  verified_on_oss: boolean;
+  created_at_ms: number;
+}
+
+export interface DataNodeInfoView {
+  node_id: string;
+  region: string;
+  zone: string;
+  status: string;
+  lease_epoch: number;
+  assigned_exchanges: ExchangeId[];
+  active_ws_streams: number;
+  recorded_book_frames_total: number;
+  dropped_tape_frames_total: number;
+  spool_pending_bytes: number;
+  uploaded_objects_total: number;
+  uploaded_bytes_total: number;
+  crc64_verified_total: number;
+  upload_errors_total: number;
+  disk_used_pct: string | number;
+  watermark_state: DiskWatermarkStateView;
+  active_gbdt_generation: number;
+  last_heartbeat_ms: number;
+  last_upload_at_ms?: number | null;
+}
+
+export interface DataLakeStatusView {
+  oss_enabled?: boolean;
+  oss_bucket_masked?: string;
+  online_data_nodes?: number;
+  total_uploaded_objects?: number;
+  total_uploaded_bytes?: number;
+  total_spool_pending_bytes?: number;
+  active_gbdt_generation?: number;
+  watermark_state?: DiskWatermarkStateView;
+  data_nodes?: DataNodeInfoView[];
+  ingestion_leases?: IngestionShardLeaseView[];
+  recent_objects?: LakeArchivedObjectView[];
+}
+
 export interface SharedTelemetryStateView {
   _partial?: boolean;
   _view?: string;
@@ -905,6 +978,7 @@ export interface SharedTelemetryStateView {
   cluster?: ClusterRuntimeView;
   subscriptions?: SubscriptionPlanView;
   quant_feature_store?: FeatureStoreStatusView;
+  data_lake?: DataLakeStatusView;
   history_cutover?: HistoryCutoverManifest | null;
 }
 

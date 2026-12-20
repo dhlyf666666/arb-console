@@ -580,6 +580,14 @@ describe('实盘运行看板策略标识', () => {
     expect(status({ status_code: 'running', node_online: false }).code).toBe('node_offline');
     expect(status({ status_code: 'running', stage: 'shadow_paper' }).code).toBe('paper_mode');
     expect(status({ status_code: 'running', loss_guard_tripped: true }).code).toBe('loss_tripped');
+    const paused = status({
+      status_code: 'paused_new_orders',
+      status_reason_zh: '未绑定实盘模型封条',
+      status_resolution_zh: '请点击「仅停用策略」并在列表中删除',
+    });
+    expect(paused.reason).toBe('未绑定实盘模型封条');
+    expect(paused.resolution).toBe('请点击「仅停用策略」并在列表中删除');
+    expect(status({ status_code: 'running' }).resolution).toBeNull();
   });
 });
 
@@ -1811,6 +1819,103 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       expect(toasts.at(-1)?.isError).toBe(true);
     });
     uAcc();
+
+    // 4b. Regression: editing local_paper account normalizes credentialed account to mainnet,
+    // and typing API key on unconfigured local_paper account auto-switches dropdown to mainnet.
+    calls.length = 0;
+    const { container: paperKeyEl, unmount: uPaperKey } = render(
+      <I18nProvider>
+        <AccountModal
+          open={true}
+          editingAccount={{
+            account_id: 'astralx-sim',
+            label: 'AstralX',
+            exchange: 'astralx',
+            environment: 'local_paper',
+            enabled: true,
+            has_api_key: true,
+            api_key_masked: 'LCc****gfR',
+            credential_access: null,
+            withdraw_permission_warning: false,
+            spot_enabled: true,
+            perp_enabled: true,
+            max_leverage: 5,
+            margin_mode: 'cross',
+            spot_maker_bps: 2,
+            spot_taker_bps: 5,
+            perp_maker_bps: 1.5,
+            perp_taker_bps: 5,
+            order_rate_limit_per_sec: 10,
+            query_rate_limit_per_sec: 20,
+            ws_user_stream_enabled: true,
+            version: 1,
+          }}
+          apiConfig={apiCfg}
+          onToast={pushToast}
+          onSaved={() => {}}
+          onClose={() => {}}
+        />
+      </I18nProvider>
+    );
+    const envSelect1 = paperKeyEl.querySelector('select') as HTMLSelectElement;
+    // Note: first select is exchange, second is environment
+    const allSelects1 = paperKeyEl.querySelectorAll('select');
+    const envSel1 = allSelects1[1] as HTMLSelectElement;
+    expect(envSelect1).toBeTruthy();
+    expect(envSel1.value).toBe('mainnet');
+    fireEvent.click(screen.getByText('保存账户'));
+    await waitFor(() => {
+      const saveCall = calls.find((c) => c.url.endsWith('/api/admin/accounts?mode=edit'));
+      expect(saveCall?.body).toMatchObject({ account_id: 'astralx-sim', environment: 'mainnet' });
+    });
+    uPaperKey();
+
+    calls.length = 0;
+    const { container: paperEmptyEl, unmount: uPaperEmpty } = render(
+      <I18nProvider>
+        <AccountModal
+          open={true}
+          editingAccount={{
+            account_id: 'bybit-sim',
+            label: 'Bybit',
+            exchange: 'bybit',
+            environment: 'local_paper',
+            enabled: true,
+            has_api_key: false,
+            api_key_masked: '',
+            credential_access: null,
+            withdraw_permission_warning: false,
+            spot_enabled: true,
+            perp_enabled: true,
+            max_leverage: 5,
+            margin_mode: 'cross',
+            spot_maker_bps: 2,
+            spot_taker_bps: 5,
+            perp_maker_bps: 2,
+            perp_taker_bps: 5.5,
+            order_rate_limit_per_sec: 10,
+            query_rate_limit_per_sec: 20,
+            ws_user_stream_enabled: true,
+            version: 1,
+          }}
+          apiConfig={apiCfg}
+          onToast={pushToast}
+          onSaved={() => {}}
+          onClose={() => {}}
+        />
+      </I18nProvider>
+    );
+    const envSel2 = paperEmptyEl.querySelectorAll('select')[1] as HTMLSelectElement;
+    expect(envSel2.value).toBe('local_paper');
+    const keyInput = paperEmptyEl.querySelector('input[placeholder="留空保持原加密凭据不变"]') as HTMLInputElement;
+    fireEvent.change(keyInput, { target: { value: 'new-bybit-key' } });
+    expect(envSel2.value).toBe('mainnet');
+    fireEvent.click(screen.getByText('保存账户'));
+    await waitFor(() => {
+      const saveCall = calls.find((c) => c.url.endsWith('/api/admin/accounts?mode=edit'));
+      expect(saveCall?.body).toMatchObject({ account_id: 'bybit-sim', environment: 'mainnet' });
+    });
+    uPaperEmpty();
 
     // 5. InstanceModal stop_and_unwind / stop_only & UserCreateModal risk_officer / quant_operator
     const { container: instModalEl, unmount: uInst } = render(

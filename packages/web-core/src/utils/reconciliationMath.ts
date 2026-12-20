@@ -478,6 +478,7 @@ export interface StrategyStatusPresentation {
   tone: 'pos' | 'warn' | 'neg' | 'muted';
   label: string;
   reason: string;
+  resolution?: string | null;
   globalRestrictions: string;
 }
 
@@ -521,11 +522,18 @@ export function resolveStrategyStatusPresentation(
   const { globalRestrictions, hasRestriction } = strategyRestrictions(item, state, isEn);
   const code = item.status_code;
   const reason = isEn ? item.status_reason_en : item.status_reason_zh;
+  const resolution = isEn ? item.status_resolution_en : item.status_resolution_zh;
 
   if (item.loss_guard_tripped || code === 'loss_guard_tripped') {
     return {
       code: 'loss_tripped', tone: 'neg', label: tr('亏损保护已停机', 'Loss Guard Tripped'),
       reason: reason || item.loss_guard_reason || tr('触达策略最大亏损红线，已自动停机保护', 'Max loss cap breached'),
+      resolution:
+        resolution ||
+        tr(
+          '核对「已平仓历史」确认亏损原因；要恢复运行请点击「启用策略」（会自动重置本轮止损基线）',
+          'Review Closed History; click Start Strategy to re-enable and reset loss-guard baseline'
+        ),
       globalRestrictions,
     };
   }
@@ -533,6 +541,12 @@ export function resolveStrategyStatusPresentation(
     return {
       code: 'paused', tone: 'muted', label: tr('已停用', 'Stopped'),
       reason: reason || tr('策略处于停用状态，不会发送新订单', 'Strategy is disabled'),
+      resolution:
+        resolution ||
+        tr(
+          '需要恢复运行请点击「启用策略」；不再使用可在策略列表中点击「删除」',
+          'Click Start Strategy to resume, or delete it from the Strategies list if unused'
+        ),
       globalRestrictions,
     };
   }
@@ -540,13 +554,25 @@ export function resolveStrategyStatusPresentation(
     return {
       code: 'risk_suspended', tone: 'neg', label: tr('风控挂起', 'Risk Suspended'),
       reason: reason || globalRestrictions || tr('已暂停开仓', 'New entries suspended'),
+      resolution:
+        resolution ||
+        tr(
+          '请先解除全局熔断/交易所隔离，或停用冲突策略后系统会自动恢复',
+          'Resolve global kill-switch, venue isolation, or account conflict to resume automatically'
+        ),
       globalRestrictions,
     };
   }
   if (item.node_online === false) {
     return {
       code: 'node_offline', tone: 'warn', label: tr('节点离线待接管', 'Worker Offline'),
-      reason: tr('执行节点未在线，等待接管', 'Waiting for an online worker'),
+      reason: reason || tr('执行节点未在线，等待接管', 'Waiting for an online worker'),
+      resolution:
+        resolution ||
+        tr(
+          '前往「集群节点」检查对应 Worker 服务状态并等待在线节点接管租约',
+          'Check worker health on Fleet Nodes page and wait for lease failover'
+        ),
       globalRestrictions,
     };
   }
@@ -554,6 +580,12 @@ export function resolveStrategyStatusPresentation(
     return {
       code: 'draining', tone: 'warn', label: tr('暂停新单', 'Close-Only'),
       reason: reason || tr('禁止开立新仓，仅监控并收敛既有对冲持仓', 'New entries paused, managing exits only'),
+      resolution:
+        resolution ||
+        tr(
+          '确认持仓清空后：继续运行请点击「恢复开新单」；不再运行请点击「仅停用策略」',
+          'Once flat, click Resume New Orders to continue or Stop Only to shut down'
+        ),
       globalRestrictions,
     };
   }
@@ -561,6 +593,10 @@ export function resolveStrategyStatusPresentation(
     return {
       code: 'paper_mode', tone: 'warn', label: tr('影子模拟运行', 'Shadow Paper'),
       reason: tr('实时行情演算与虚拟撮合，不向交易所发送真实订单', 'Live market feed with simulated fills'),
+      resolution: tr(
+        '仅用于观测验证，如需实盘请先完成样本外校准并切换至小额验证阶段',
+        'Observation only; complete OOS calibration before switching to CanaryLive'
+      ),
       globalRestrictions,
     };
   }
@@ -568,6 +604,12 @@ export function resolveStrategyStatusPresentation(
     return {
       code, tone: 'warn', label: tr('运行受限', 'Running (Guarded)'),
       reason: reason || tr('运行中，受风控或配额限制', 'Running under risk or quota limits'),
+      resolution:
+        resolution ||
+        tr(
+          '核对币对重叠、深度或延迟提示；冲突解除且无新拦截后自动恢复绿灯',
+          'Check pair overlap, liquidity, or RTT notice; clears automatically once resolved'
+        ),
       globalRestrictions,
     };
   }
@@ -575,12 +617,14 @@ export function resolveStrategyStatusPresentation(
     return {
       code: 'running', tone: 'pos', label: tr('实盘运行中', 'Live Running'),
       reason: tr('正实时扫描价差并受事前风控保护执行', 'Scanning live books under pre-trade risk guards'),
+      resolution: null,
       globalRestrictions,
     };
   }
   return {
     code: 'unconfirmed', tone: 'muted', label: tr('状态待确认', 'Unconfirmed'),
     reason: reason || tr('已启用，等待确认执行状态', 'Enabled, awaiting execution status'),
+    resolution: tr('请稍候刷新或检查 Worker 节点心跳状态', 'Refresh shortly or check worker heartbeats'),
     globalRestrictions,
   };
 }

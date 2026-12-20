@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   RecordStatus,
   StrategyExecutionOverview,
+  StrategyStatusBanner,
   bpsToPctText,
   classifyExecutionKind,
   fmtDateTime,
@@ -16,6 +17,7 @@ import {
   getArchetypeLabel,
   getStageLabel,
   parseStrictFiniteNumber,
+  resolveStrategyInstrumentScope,
   resolveStrategyStatusPresentation,
   trimQuantityZeros,
   useI18n,
@@ -56,6 +58,7 @@ interface StrategyScopedSpotBalance {
   quantity?: string | number;
   estimated_usd?: string | number;
   usd_value?: string | number;
+  is_quote_currency?: boolean;
 }
 
 interface StrategyPositionHistoryRow {
@@ -75,6 +78,8 @@ interface StrategyPositionHistoryRow {
 }
 
 interface StrategyLedgerView {
+  uses_spot?: boolean;
+  uses_perp?: boolean;
   open_hedged_positions?: HedgedPosition[];
   open_perp_positions?: DeskPublicPosition[];
   position_history?: StrategyPositionHistoryRow[];
@@ -146,6 +151,12 @@ export default function StrategyDetailPage({
   }, [instanceId, runtimeSnap?.detail, runtimeSnap?.instance, wsItem]);
 
   const archKey = (liveItem.archetype || 'spatial_taker_taker') as StrategyArchetype;
+  const ledger = runtimeSnap?.strategy_ledger;
+  const scope = resolveStrategyInstrumentScope(liveItem.archetype, {
+    uses_spot: ledger?.uses_spot ?? liveItem.uses_spot,
+    uses_perp: ledger?.uses_perp ?? liveItem.uses_perp,
+  });
+  const { usesSpot, usesPerp } = scope;
   const statusInfo = resolveStrategyStatusPresentation(liveItem, state ?? undefined, isEn);
 
   const handleToggleEnabled = async () => {
@@ -231,10 +242,16 @@ export default function StrategyDetailPage({
             '将立即暂停新开仓、撤销关联挂单并强制平掉目标范围实仓（含单腿持仓），待交易所核验归零后返回确认。',
             'Pauses new orders, cancels resting orders, force-closes scoped positions (including single-leg positions), and waits for exchange flat verification.'
           ),
-      consequence: t(
-        '注意：若仅平掉永续腿而未同步处理对应现货多头库存，将产生单边方向性敞口，请视需要配合「卖出现货库存」。',
-        'Closing perpetual hedges without selling paired spot inventory leaves directional spot exposure.'
-      ),
+      consequence:
+        usesSpot && usesPerp
+          ? t(
+              '注意：若仅平掉永续腿而未同步处理对应现货多头库存，将产生单边方向性敞口，请视需要配合「卖出现货库存」。',
+              'Closing perpetual hedges without selling paired spot inventory leaves directional spot exposure.'
+            )
+          : t(
+              '高危实盘操作：市价 / IOC 强平将产生盘口冲击与 Taker 费率，请确认目标范围无误。',
+              'Market / IOC force-close incurs taker fees and book impact. Confirm target scope.'
+            ),
       confirmLabel: alsoStop
         ? t('确认平仓并停用', 'Close & Stop Strategy')
         : t('确认平掉永续实仓', 'Close Strategy Perps'),
@@ -336,10 +353,16 @@ export default function StrategyDetailPage({
         '将立即以市价 / IOC 卖出目标非稳定币现货库存回收 USDT/USDC。确定执行吗？',
         'Market / IOC sell orders will liquidate the scoped base-asset spot inventory into quote currency. Proceed?'
       ),
-      consequence: t(
-        '高危实盘操作：市价变现将产生盘口冲击与 Taker 费率；若关联永续空单仍在途，卖出现货将留下裸空敞口。',
-        'Market liquidation incurs taker fees and leaves unhedged short exposure if paired perp shorts remain open.'
-      ),
+      consequence:
+        usesSpot && usesPerp
+          ? t(
+              '高危实盘操作：市价变现将产生盘口冲击与 Taker 费率；若关联永续空单仍在途，卖出现货将留下裸空敞口。',
+              'Market liquidation incurs taker fees and leaves unhedged short exposure if paired perp shorts remain open.'
+            )
+          : t(
+              '高危实盘操作：市价变现将产生盘口冲击与 Taker 费率，请确认目标现货范围无误。',
+              'Market liquidation incurs taker fees and book impact. Confirm target spot scope.'
+            ),
       confirmLabel: t('确认卖出现货库存', 'Liquidate Spot'),
       danger: true,
     });
@@ -369,11 +392,20 @@ export default function StrategyDetailPage({
     }
   };
 
-  const ledger = runtimeSnap?.strategy_ledger;
-  const openPerps = ledger?.open_perp_positions ?? [];
-  const openHedges = ledger?.open_hedged_positions ?? [];
-  const positionHistory = ledger?.position_history ?? [];
-  const spotBalances = ledger?.spot_balances ?? [];
+  const openPerps = usesPerp ? (ledger?.open_perp_positions ?? []) : [];
+  const openHedges = usesPerp ? (ledger?.open_hedged_positions ?? []) : [];
+  const positionHistory = usesPerp ? (ledger?.position_history ?? []) : [];
+  const visibleSpotBalances = useMemo(
+    () =>
+      usesSpot
+        ? (ledger?.spot_balances ?? []).filter((b) => {
+            if (b.is_quote_currency) return false;
+            const qty = parseStrictFiniteNumber(b.amount ?? b.quantity);
+            return qty !== null && qty > 0;
+          })
+        : [],
+    [ledger?.spot_balances, usesSpot]
+  );
   const orders = ledger?.order_history ?? [];
   const trades = ledger?.trade_history ?? [];
   const executions =
@@ -382,12 +414,18 @@ export default function StrategyDetailPage({
       : (liveItem.recent_executions ?? []);
   const candidates = liveItem.recent_candidates ?? [];
 
+  const ledgerTabLabel =
+    usesPerp && usesSpot
+      ? `${t('持仓与现货', 'Positions & Spot')} (${openPerps.length + visibleSpotBalances.length})`
+      : usesPerp
+        ? `${t('当前持仓', 'Open Positions')} (${openPerps.length})`
+        : `${t('现货库存', 'Spot Inventory')} (${visibleSpotBalances.length})`;
+
   const tabs = [
-    [
-      'ledger',
-      `${t('关联实仓与现货', 'Positions & Spot')} (${openPerps.length + openHedges.length + spotBalances.length})`,
-    ],
-    ['history', `${t('已平仓历史', 'Closed History')} (${positionHistory.length})`],
+    ['ledger', ledgerTabLabel],
+    ...(usesPerp
+      ? ([['history', `${t('已平仓历史', 'Closed History')} (${positionHistory.length})`]] as const)
+      : []),
     ['executions', `${t('策略成交回报', 'Executions')} (${executions.length})`],
     ['candidates', `${t('实时候选信号', 'Candidates')} (${candidates.length})`],
     ['orders', `${t('委托与成交明细', 'Orders & Fills')} (${trades.length + orders.length})`],
@@ -430,7 +468,7 @@ export default function StrategyDetailPage({
               ? t('恢复开新单', 'Resume New Orders')
               : t('暂停开新单 (仅平仓)', 'Pause New Orders')}
           </button>
-          {liveItem.enabled ? (
+          {usesPerp && liveItem.enabled ? (
             <button
               id="btn-detail-close-and-stop"
               type="button"
@@ -441,38 +479,37 @@ export default function StrategyDetailPage({
               {t('平仓并停止策略', 'Close & Stop Strategy')}
             </button>
           ) : null}
-          <button
-            type="button"
-            className="btn btn-xs btn-danger"
-            disabled={busy}
-            onClick={() => handleClosePositions({ also_stop_strategy: false })}
-          >
-            {t('平掉该策略实仓', 'Close Strategy Perps')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-xs btn-danger"
-            disabled={busy}
-            onClick={() => handleSellSpot({ also_stop_strategy: false })}
-          >
-            {t('卖出现货库存', 'Liquidate Spot')}
-          </button>
+          {usesPerp ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-danger"
+              disabled={busy}
+              onClick={() => handleClosePositions({ also_stop_strategy: false })}
+            >
+              {t('平掉该策略实仓', 'Close Strategy Perps')}
+            </button>
+          ) : null}
+          {usesSpot ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-danger"
+              disabled={busy}
+              onClick={() => handleSellSpot({ also_stop_strategy: false })}
+            >
+              {t('卖出现货库存', 'Liquidate Spot')}
+            </button>
+          ) : null}
         </div>
       </div>
 
-      <div className={`alert-banner tone-${statusInfo.tone}`}>
-        <div>
-          <strong>{statusInfo.label}</strong> · {statusInfo.reason}
-          {statusInfo.globalRestrictions ? ` (${statusInfo.globalRestrictions})` : ''}
-        </div>
-        <span className="mono">
-          {getArchetypeLabel(archKey, isEn)} · {getStageLabel(String(liveItem.stage || ''), isEn)}
-        </span>
-      </div>
+      <StrategyStatusBanner
+        status={statusInfo}
+        metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(String(liveItem.stage || ''), isEn)}`}
+      />
 
       <StrategyExecutionOverview
         item={liveItem}
-        fallbackOpenCount={openPerps.length + openHedges.length}
+        fallbackOpenCount={usesPerp ? openPerps.length + openHedges.length : 0}
       />
 
       <div className="segmented" role="tablist">
@@ -491,7 +528,22 @@ export default function StrategyDetailPage({
       </div>
 
       {tab === 'ledger' ? (
-        <div className="grid-2">
+        usesPerp && usesSpot ? (
+          <div className="grid-2">
+            <StrategyPerps
+              positions={openPerps}
+              source={ledgerPosition}
+              loaded={!!ledger}
+              busy={busy}
+              onClose={handleClosePositions}
+            />
+            <StrategySpotInventory
+              balances={visibleSpotBalances}
+              busy={busy}
+              onSell={handleSellSpot}
+            />
+          </div>
+        ) : usesPerp ? (
           <StrategyPerps
             positions={openPerps}
             source={ledgerPosition}
@@ -499,56 +551,16 @@ export default function StrategyDetailPage({
             busy={busy}
             onClose={handleClosePositions}
           />
-
-          <div className="panel">
-            <div className="panel-header">
-              <h3 className="panel-title">{t('关联账户非稳定币现货库存', 'Scoped Base Spot Inventory')}</h3>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t('交易所 / 币种', 'Exchange / Asset')}</th>
-                    <th>{t('持仓数量', 'Balance')}</th>
-                    <th>{t('估值 / 操作', 'Est. USD / Action')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {spotBalances.length > 0 ? (
-                    spotBalances.map((b) => (
-                      <tr key={`${b.exchange}-${b.asset}`}>
-                        <td className="mono">
-                          {b.exchange.toUpperCase()} · {b.asset}
-                        </td>
-                        <td className="mono">{b.amount ?? b.quantity ?? '0'}</td>
-                        <td className="mono">
-                          ${fmtNum(b.estimated_usd ?? b.usd_value ?? 0, 2)}{' '}
-                          <button
-                            type="button"
-                            className="btn btn-xs"
-                            disabled={busy}
-                            onClick={() => handleSellSpot({ exchange: b.exchange, asset: b.asset })}
-                          >
-                            {t('卖出', 'Sell')}
-                          </button>
-                        </td>
-                      </tr>
-                    ))
-                  ) : (
-                    <tr>
-                      <td colSpan={3} className="muted">
-                        {t('无非稳定币现货尾仓', 'No base-asset spot inventory')}
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
+        ) : (
+          <StrategySpotInventory
+            balances={visibleSpotBalances}
+            busy={busy}
+            onSell={handleSellSpot}
+          />
+        )
       ) : null}
 
-      {tab === 'history' ? (
+      {usesPerp && tab === 'history' ? (
         <div className="panel">
           <div className="table-wrap">
             <table>
@@ -890,6 +902,66 @@ function StrategyPerps({ positions, source, loaded, busy, onClose }: {
               <tr>
                 <td colSpan={3} className="muted">
                   {t('当前无关联永续实仓', 'No open perpetual positions')}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+/** 渲染策略范围内的非零非稳定币现货库存并提供单币种变现入口。 */
+function StrategySpotInventory({
+  balances,
+  busy,
+  onSell,
+}: {
+  balances: StrategyScopedSpotBalance[];
+  busy: boolean;
+  onSell: (scope: { exchange: ExchangeId; asset: string }) => void;
+}): React.ReactElement {
+  const { t } = useI18n();
+  return (
+    <div className="panel">
+      <div className="panel-header">
+        <h3 className="panel-title">{t('关联账户非稳定币现货库存', 'Scoped Base Spot Inventory')}</h3>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>{t('交易所 / 币种', 'Exchange / Asset')}</th>
+              <th>{t('持仓数量', 'Balance')}</th>
+              <th>{t('估值 / 操作', 'Est. USD / Action')}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {balances.length > 0 ? (
+              balances.map((b) => (
+                <tr key={`${b.exchange}-${b.asset}`}>
+                  <td className="mono">
+                    {b.exchange.toUpperCase()} · {b.asset}
+                  </td>
+                  <td className="mono">{b.amount ?? b.quantity ?? '0'}</td>
+                  <td className="mono">
+                    ${fmtNum(b.estimated_usd ?? b.usd_value ?? 0, 2)}{' '}
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      disabled={busy}
+                      onClick={() => onSell({ exchange: b.exchange, asset: b.asset })}
+                    >
+                      {t('卖出', 'Sell')}
+                    </button>
+                  </td>
+                </tr>
+              ))
+            ) : (
+              <tr>
+                <td colSpan={3} className="muted">
+                  {t('无非稳定币现货尾仓', 'No base-asset spot inventory')}
                 </td>
               </tr>
             )}

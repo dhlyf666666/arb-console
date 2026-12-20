@@ -255,6 +255,20 @@ function StrategyRow({ item, displayName, status, actions }: StrategySnapshot & 
       <td>
         <span className={`tag ${statusStyles[status.tone]}`} title={status.reason}>{status.label}</span>
         <div className="muted">{getStageLabel(item.stage ?? '', isEn)}</div>
+        {status.code !== 'running' && status.code !== 'paper_mode' && status.code !== 'paused' ? (
+          <div className="strategy-status-hint">
+            <div>
+              <strong>{t('原因：', 'Cause: ')}</strong>
+              {status.reason}
+            </div>
+            {status.resolution ? (
+              <div>
+                <strong>{t('解决：', 'Fix: ')}</strong>
+                {status.resolution}
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </td>
       <td className="mono" data-label={t('执行节点', 'Worker')}>{item.assigned_node_id || '—'}</td>
       <td className="amount mono" data-label={t('成交 / 持仓', 'Fills / Open')}>{item.trades_count ?? '—'} / {item.open_positions_count ?? '—'}</td>

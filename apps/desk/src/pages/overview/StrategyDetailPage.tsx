@@ -7,6 +7,7 @@ import {
   PnlAmount,
   RecordStatus,
   StrategyExecutionOverview,
+  StrategyStatusBanner,
   bpsToPctText,
   classifyExecutionKind,
   fmtDateTime,
@@ -20,6 +21,7 @@ import {
   mergeLiveStateIntoRecordsSnapshot,
   parseStrictFiniteNumber,
   reconcileLivePositions,
+  resolveStrategyInstrumentScope,
   resolveStrategyStatusPresentation,
   trimQuantityZeros,
   useI18n,
@@ -84,6 +86,7 @@ export default function StrategyDetailPage({
     };
 
   const archKey = (item.archetype || 'spatial_taker_taker') as StrategyArchetype;
+  const scope = resolveStrategyInstrumentScope(item.archetype, item);
   const st = resolveStrategyStatusPresentation(item, state ?? undefined, isEn);
 
   const effectiveRecords = useMemo(
@@ -123,11 +126,16 @@ export default function StrategyDetailPage({
 
   const executions = item.recent_executions ?? [];
   const candidates = item.recent_candidates ?? [];
-  const totalOpenCount = reconciled.groups.length + scopedPerpPositions.length;
+  const totalOpenCount = scope.usesPerp ? reconciled.groups.length + scopedPerpPositions.length : 0;
+  const showHedgePanel = !scope.unhedgedPerpOnly || reconciled.groups.length > 0;
 
   const tabs = [
-    ['positions', `${t('当前持仓', 'Open Positions')} (${totalOpenCount})`],
-    ['history', `${t('已平仓历史', 'Closed History')} (${scopedHistory.length})`],
+    ...(scope.usesPerp
+      ? ([
+          ['positions', `${t('当前持仓', 'Open Positions')} (${totalOpenCount})`],
+          ['history', `${t('已平仓历史', 'Closed History')} (${scopedHistory.length})`],
+        ] as const)
+      : []),
     ['executions', `${t('成交与回滚', 'Executions')} (${executions.length})`],
     ['candidates', `${t('候选差价信号', 'Candidates')} (${candidates.length})`],
     ['config', t('只读参数概要', 'Parameters')],
@@ -148,24 +156,11 @@ export default function StrategyDetailPage({
         </button>
       </div>
 
-      <div
+      <StrategyStatusBanner
         id="strategy-state-strip"
-        className={`alert-banner tone-${st.tone}`}
-        role="status"
-      >
-        <div>
-          <strong>{st.label}</strong>
-          <span style={{ marginLeft: 8 }}>{st.reason}</span>
-          {st.globalRestrictions ? (
-            <span className="tag tag-warning" style={{ marginLeft: 8 }}>
-              {st.globalRestrictions}
-            </span>
-          ) : null}
-        </div>
-        <span className="muted">
-          {getArchetypeLabel(archKey, isEn)} · {getStageLabel(item.stage ?? '', isEn)}
-        </span>
-      </div>
+        status={st}
+        metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(item.stage ?? '', isEn)}`}
+      />
 
       <StrategyExecutionOverview item={item} fallbackOpenCount={totalOpenCount} />
 
@@ -184,8 +179,8 @@ export default function StrategyDetailPage({
         ))}
       </div>
 
-      {tab === 'positions' ? (
-        <div className="grid-2">
+      {scope.usesPerp && tab === 'positions' ? (
+        <div className={showHedgePanel ? 'grid-2' : undefined}>
           <div className="panel">
             <div className="panel-header">
               <h3 className="panel-title">
@@ -232,62 +227,64 @@ export default function StrategyDetailPage({
             </div>
           </div>
 
-          <div className="panel">
-            <div className="panel-header">
-              <h3 className="panel-title">
-                {t('关联对冲组合', 'Open Hedges')} ({reconciled.groups.length})
-              </h3>
-            </div>
-            <div className="table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>{t('币对 / 多空路径', 'Pair / Venues')}</th>
-                    <th>{t('双腿名义价值 / 净敞口', 'Gross / Net Qty')}</th>
-                    <th className="amount">{t('浮动净盈亏', 'Unrealized PnL')}</th>
-                    <th>{t('账本核对', 'Verification')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {reconciled.groups.length > 0 ? (
-                    reconciled.groups.map((grp) => {
-                      const totals = hedgeTotals(grp.legs);
-                      return (
-                        <tr key={grp.position.id}>
-                          <td>
-                            <strong>{grp.position.symbol}</strong>
-                            <div className="muted mono" style={{ fontSize: 'var(--text-caption-1)' }}>
-                              {grp.position.exchange.toUpperCase()} →{' '}
-                              {(grp.position.short_exchange || grp.position.exchange).toUpperCase()}
-                            </div>
-                          </td>
-                          <td className="mono">
-                            {totals.gross} · {t('净敞口', 'Net')} {totals.net ?? '—'}
-                          </td>
-                          <td className="amount mono">
-                            <PnlAmount value={grp.position.net_pnl_usd} />
-                          </td>
-                          <td>
-                            <span className={`tag tag-${grp.groupCheck[0]}`}>{grp.groupCheck[1]}</span>
-                          </td>
-                        </tr>
-                      );
-                    })
-                  ) : (
+          {showHedgePanel ? (
+            <div className="panel">
+              <div className="panel-header">
+                <h3 className="panel-title">
+                  {t('关联对冲组合', 'Open Hedges')} ({reconciled.groups.length})
+                </h3>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
                     <tr>
-                      <td colSpan={4} className="muted">
-                        {t('当前无关联在途对冲组合', 'No open hedged positions')}
-                      </td>
+                      <th>{t('币对 / 多空路径', 'Pair / Venues')}</th>
+                      <th>{t('双腿名义价值 / 净敞口', 'Gross / Net Qty')}</th>
+                      <th className="amount">{t('浮动净盈亏', 'Unrealized PnL')}</th>
+                      <th>{t('账本核对', 'Verification')}</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {reconciled.groups.length > 0 ? (
+                      reconciled.groups.map((grp) => {
+                        const totals = hedgeTotals(grp.legs);
+                        return (
+                          <tr key={grp.position.id}>
+                            <td>
+                              <strong>{grp.position.symbol}</strong>
+                              <div className="muted mono" style={{ fontSize: 'var(--text-caption-1)' }}>
+                                {grp.position.exchange.toUpperCase()} →{' '}
+                                {(grp.position.short_exchange || grp.position.exchange).toUpperCase()}
+                              </div>
+                            </td>
+                            <td className="mono">
+                              {totals.gross} · {t('净敞口', 'Net')} {totals.net ?? '—'}
+                            </td>
+                            <td className="amount mono">
+                              <PnlAmount value={grp.position.net_pnl_usd} />
+                            </td>
+                            <td>
+                              <span className={`tag tag-${grp.groupCheck[0]}`}>{grp.groupCheck[1]}</span>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    ) : (
+                      <tr>
+                        <td colSpan={4} className="muted">
+                          {t('当前无关联在途对冲组合', 'No open hedged positions')}
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
-          </div>
+          ) : null}
         </div>
       ) : null}
 
-      {tab === 'history' ? (
+      {scope.usesPerp && tab === 'history' ? (
         <div className="panel">
           <div className="table-wrap">
             <table>

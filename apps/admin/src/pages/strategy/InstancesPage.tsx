@@ -9,6 +9,7 @@ import {
   fmtUsd,
   getArchetypeLabel,
   getStageLabel,
+  resolveStrategyStatusPresentation,
   useI18n,
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
@@ -42,6 +43,8 @@ export default function InstancesPage({
   const { isEn, t } = useI18n();
   const instances = state?.instances ?? [];
   const conflicts = state?.pool_conflicts ?? [];
+  const liveMap = new Map((state?.live_strategies ?? []).map((s) => [s.instance_id, s]));
+  const statusTagClass = { muted: '', pos: 'tag-positive', neg: 'tag-negative', warn: 'tag-warning' };
 
   const toggleEnabled = async (inst: StrategyInstance) => {
     const nextEnabled = !inst.enabled;
@@ -187,7 +190,7 @@ export default function InstancesPage({
                 <th className="amount">{t('累计已实现盈亏', 'Realized PnL')}</th>
                 <th>{t('当前阶段', 'Stage')}</th>
                 <th>{t('资金配额 / 单笔金额', 'Capital / Order Size')}</th>
-                <th>{t('启用状态', 'Enabled')}</th>
+                <th>{t('运行状态 / 原因与处理', 'Status / Cause & Fix')}</th>
                 <th className="amount">{t('操作', 'Actions')}</th>
               </tr>
             </thead>
@@ -229,9 +232,42 @@ export default function InstancesPage({
                       {fmtUsd(inst.allocated_capital_usd, 0)} / {fmtUsd(inst.order_notional_usd, 0)}
                     </td>
                     <td>
-                      <span className={`tag ${inst.enabled ? 'tag-positive' : ''}`}>
-                        {inst.enabled ? t('已启用', 'Enabled') : t('已停用', 'Stopped')}
-                      </span>
+                      {(() => {
+                        const liveItem = liveMap.get(inst.instance_id);
+                        const st = liveItem
+                          ? resolveStrategyStatusPresentation(liveItem, state ?? undefined, isEn)
+                          : null;
+                        if (!st) {
+                          return (
+                            <span className={`tag ${inst.enabled ? 'tag-positive' : ''}`}>
+                              {inst.enabled ? t('已启用', 'Enabled') : t('已停用', 'Stopped')}
+                            </span>
+                          );
+                        }
+                        const showHint =
+                          inst.enabled && st.code !== 'running' && st.code !== 'paper_mode';
+                        return (
+                          <>
+                            <span className={`tag ${statusTagClass[st.tone]}`} title={st.reason}>
+                              {st.label}
+                            </span>
+                            {showHint ? (
+                              <div className="strategy-status-hint">
+                                <div>
+                                  <strong>{t('原因：', 'Cause: ')}</strong>
+                                  {st.reason}
+                                </div>
+                                {st.resolution ? (
+                                  <div>
+                                    <strong>{t('解决：', 'Fix: ')}</strong>
+                                    {st.resolution}
+                                  </div>
+                                ) : null}
+                              </div>
+                            ) : null}
+                          </>
+                        );
+                      })()}
                     </td>
                     <td>
                       <div className="row-actions">

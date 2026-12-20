@@ -360,4 +360,131 @@ describe('交易所账本跳转策略详情', () => {
       )
     );
   });
+
+  it('纯合约策略仅显示永续仓位与平仓按钮，不显示现货库存或卖出现货按钮', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      detail: {
+        ...instance,
+        instance_id: 'pure-perp',
+        archetype: 'quant_mtf_trend_trailing',
+        enabled: true,
+        uses_spot: false,
+        uses_perp: true,
+      },
+      strategy_ledger: {
+        uses_spot: false,
+        uses_perp: true,
+        open_perp_positions: [position],
+        spot_balances: [{ exchange: 'binance', asset: 'BNB', amount: '0.0053', usd_value: '2.38' }],
+      },
+    })));
+    render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="pure-perp"
+          state={null}
+          apiConfig={apiConfig}
+          onToast={vi.fn()}
+          onRefresh={vi.fn()}
+          onRequestConfirm={vi.fn()}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(await screen.findByRole('tab', { name: /当前持仓 \(1\)/ })).toBeTruthy();
+    expect(screen.getByText('关联交易所永续实仓')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '平仓并停止策略' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '平掉该策略实仓' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '卖出现货库存' })).toBeNull();
+    expect(screen.queryByText('关联账户非稳定币现货库存')).toBeNull();
+    expect(screen.queryByText(/关联实仓与现货/)).toBeNull();
+  });
+
+  it('纯现货策略仅显示非零非稳定币现货库存与卖出按钮，不显示永续仓位或已平仓历史', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      detail: {
+        ...instance,
+        instance_id: 'pure-spot',
+        archetype: 'spatial_taker_taker',
+        enabled: true,
+        uses_spot: true,
+        uses_perp: false,
+      },
+      strategy_ledger: {
+        uses_spot: true,
+        uses_perp: false,
+        open_perp_positions: [position],
+        spot_balances: [
+          { exchange: 'binance', asset: 'SOL', amount: '1.25', usd_value: '187.50' },
+          { exchange: 'hyperliquid', asset: 'DOGE', amount: '0', usd_value: '0.00' },
+          { exchange: 'binance', asset: 'USDT', amount: '500', usd_value: '500.00', is_quote_currency: true },
+        ],
+      },
+    })));
+    render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="pure-spot"
+          state={null}
+          apiConfig={apiConfig}
+          onToast={vi.fn()}
+          onRefresh={vi.fn()}
+          onRequestConfirm={vi.fn()}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(await screen.findByRole('tab', { name: /现货库存 \(1\)/ })).toBeTruthy();
+    expect(screen.getByText('关联账户非稳定币现货库存')).toBeTruthy();
+    expect(screen.getByText('BINANCE · SOL')).toBeTruthy();
+    expect(screen.queryByText('HYPERLIQUID · DOGE')).toBeNull();
+    expect(screen.queryByText('BINANCE · USDT')).toBeNull();
+    expect(screen.getByRole('button', { name: '卖出现货库存' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: '平仓并停止策略' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '平掉该策略实仓' })).toBeNull();
+    expect(screen.queryByText('关联交易所永续实仓')).toBeNull();
+    expect(screen.queryByRole('tab', { name: /已平仓历史/ })).toBeNull();
+  });
+
+  it('期现双腿策略同时展示永续仓位与非零现货库存及对应操作', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      detail: {
+        ...instance,
+        instance_id: 'spot-perp-carry',
+        archetype: 'derivatives_funding_lifecycle',
+        enabled: true,
+        uses_spot: true,
+        uses_perp: true,
+      },
+      strategy_ledger: {
+        uses_spot: true,
+        uses_perp: true,
+        open_perp_positions: [position],
+        spot_balances: [
+          { exchange: 'binance', asset: 'AAVE', amount: '0.28', usd_value: '25.16' },
+        ],
+      },
+    })));
+    render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="spot-perp-carry"
+          state={null}
+          apiConfig={apiConfig}
+          onToast={vi.fn()}
+          onRefresh={vi.fn()}
+          onRequestConfirm={vi.fn()}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(await screen.findByRole('tab', { name: /持仓与现货 \(2\)/ })).toBeTruthy();
+    expect(screen.getByText('关联交易所永续实仓')).toBeTruthy();
+    expect(screen.getByText('关联账户非稳定币现货库存')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '平掉该策略实仓' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: '卖出现货库存' })).toBeTruthy();
+  });
 });

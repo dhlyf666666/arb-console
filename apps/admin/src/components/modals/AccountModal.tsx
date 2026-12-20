@@ -19,6 +19,19 @@ export interface AccountModalProps {
 }
 
 /**
+ * 解析账户编辑弹窗初始网络环境：已绑定密钥的历史模拟盘账户自动归正为主网，未配置密钥账户如实展示当前环境。
+ */
+export function resolveAccountModalEnvironment(
+  editingAccount: Pick<ExchangeAccount, 'environment' | 'has_api_key'> | null
+): ExchangeEnvironment {
+  if (!editingAccount || !editingAccount.environment) return 'mainnet';
+  if (editingAccount.environment === 'local_paper' && editingAccount.has_api_key) {
+    return 'mainnet';
+  }
+  return editingAccount.environment;
+}
+
+/**
  * 交易所主网/测试网 API 账户新增、CAS 版本编辑与凭据连通性测试弹窗（`#modal-account`）。
  */
 export function AccountModal({
@@ -70,7 +83,7 @@ export function AccountModal({
       setAccountId(editingAccount.account_id);
       setLabel(editingAccount.label);
       setExchange(editingAccount.exchange);
-      setEnvironment(editingAccount.environment || 'mainnet');
+      setEnvironment(resolveAccountModalEnvironment(editingAccount));
       setEnabled(editingAccount.enabled);
       setSpotEnabled(editingAccount.spot_enabled ?? true);
       setPerpEnabled(editingAccount.perp_enabled ?? true);
@@ -105,7 +118,7 @@ export function AccountModal({
     setApiSecret('');
     setPassphrase('');
     setVerifyReport(null);
-  }, [open, editingAccount?.account_id]);
+  }, [open, editingAccount?.account_id, editingAccount?.environment, editingAccount?.has_api_key]);
 
   if (!open) return null;
 
@@ -363,6 +376,7 @@ export function AccountModal({
             >
               <option value="mainnet">{t('主网实盘 (Mainnet)', 'Mainnet')}</option>
               <option value="exchange_testnet">{t('交易所测试网 (Testnet)', 'Exchange Testnet')}</option>
+              <option value="local_paper">{t('本地模拟沙盒 (Local Paper)', 'Local Paper Sandbox')}</option>
             </select>
           </div>
 
@@ -377,7 +391,17 @@ export function AccountModal({
               type="text"
               autoComplete="off"
               value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setApiKey(nextVal);
+                if (
+                  environment === 'local_paper' &&
+                  !editingAccount?.has_api_key &&
+                  nextVal.trim().length > 0
+                ) {
+                  setEnvironment('mainnet');
+                }
+              }}
               placeholder={
                 isEdit
                   ? t('留空保持原加密凭据不变', 'Leave blank to keep existing key')
@@ -399,7 +423,17 @@ export function AccountModal({
               type="password"
               autoComplete="new-password"
               value={apiSecret}
-              onChange={(e) => setApiSecret(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setApiSecret(nextVal);
+                if (
+                  environment === 'local_paper' &&
+                  !editingAccount?.has_api_key &&
+                  nextVal.trim().length > 0
+                ) {
+                  setEnvironment('mainnet');
+                }
+              }}
               placeholder={
                 isEdit ? t('留空保持不变', 'Keep existing secret') : '••••••••••••'
               }

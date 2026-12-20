@@ -18,3 +18,4 @@ export * from './components/RecordStatus';
 export * from './components/PnlAmount';
 export * from './components/StrategyExecutionOverview';
 export * from './components/StrategyRecordsTable';
+export * from './components/StrategyStatusBanner';
