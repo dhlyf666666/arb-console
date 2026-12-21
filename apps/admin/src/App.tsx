@@ -424,11 +424,7 @@ export function App(): React.ReactElement {
   if (!authState) {
     return (
       <>
-        <AuthGate
-          apiOrigin={apiOrigin}
-          onChangeApiOrigin={handleChangeApiOrigin}
-          onAuthenticated={handleAuthenticated}
-        />
+        <AuthGate apiOrigin={apiOrigin} onAuthenticated={handleAuthenticated} />
         <ToastStack items={toasts} />
       </>
     );

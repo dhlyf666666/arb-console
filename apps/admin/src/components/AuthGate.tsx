@@ -11,7 +11,6 @@ import { renderOtpAuthQrSvg } from '../utils/totpQrSvg';
 
 export interface AuthGateProps {
   apiOrigin: string;
-  onChangeApiOrigin: (next: string) => void;
   onAuthenticated: (
     session: AdminUserSession,
     permissions: RolePermissionsView | null
@@ -42,7 +41,6 @@ interface LoginResponsePayload {
  */
 export function AuthGate({
   apiOrigin,
-  onChangeApiOrigin,
   onAuthenticated,
 }: AuthGateProps): React.ReactElement {
   const { lang, setLang, t } = useI18n();
@@ -52,8 +50,6 @@ export function AuthGate({
   const [step, setStep] = useState<'credentials' | 'totp_challenge' | 'totp_setup'>('credentials');
   const [challengeToken, setChallengeToken] = useState('');
   const [totpSetup, setTotpSetup] = useState<LoginResponsePayload['totp_setup']>(undefined);
-  const [originInput, setOriginInput] = useState(apiOrigin);
-  const [showOriginConfig, setShowOriginConfig] = useState(false);
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
@@ -203,13 +199,6 @@ export function AuthGate({
           </button>
         </div>
 
-        <p className="muted" style={{ margin: 0, fontSize: 'var(--text-footnote)' }}>
-          {t(
-            '零信任双因素鉴权（PBKDF2 + RFC 6238 TOTP / FIDO2 Passkey）',
-            'Zero-trust MFA authentication (PBKDF2 + RFC 6238 TOTP / FIDO2 Passkey)'
-          )}
-        </p>
-
         {errorMsg ? (
           <div className="alert-banner tone-neg" role="alert">
             <span>{errorMsg}</span>
@@ -353,40 +342,6 @@ export function AuthGate({
             </button>
           </form>
         )}
-
-        <div style={{ borderTop: '0.5px solid var(--separator)', paddingTop: 12 }}>
-          <button
-            type="button"
-            className="btn btn-xs"
-            onClick={() => {
-              setOriginInput(apiOrigin);
-              setShowOriginConfig((v) => !v);
-            }}
-          >
-            {t('管控面网关连接配置', 'Control-Plane Endpoint')}
-          </button>
-
-          {showOriginConfig ? (
-            <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
-              <input
-                className="nav-search-input mono"
-                value={originInput}
-                onChange={(e) => setOriginInput(e.target.value)}
-                placeholder="https://control.arbitrageos.internal"
-              />
-              <button
-                type="button"
-                className="btn btn-xs btn-primary"
-                onClick={() => {
-                  onChangeApiOrigin(originInput);
-                  setShowOriginConfig(false);
-                }}
-              >
-                {t('保存', 'Save')}
-              </button>
-            </div>
-          ) : null}
-        </div>
       </div>
     </div>
   );
