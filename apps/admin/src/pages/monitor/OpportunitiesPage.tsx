@@ -16,14 +16,26 @@ import {
 import { VirtualTable } from '../../components/VirtualTableBody';
 import type { DashboardStatePayload } from '../../types/domain';
 
+const ALL_ALGO_ENTRIES = Object.entries(STRATEGY_ALGO_META);
+
 export default function OpportunitiesPage({
   state,
 }: {
   state: DashboardStatePayload | null;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
+  const [categoryFilter, setCategoryFilter] = useState('all');
   const [algoFilter, setAlgoFilter] = useState('all');
   const [symbolFilter, setSymbolFilter] = useState('');
+
+  // 二级细分算法 tab 随一级大类联动筛选，保证两排控件状态一致。
+  const visibleAlgoEntries = useMemo(
+    () =>
+      categoryFilter === 'all'
+        ? ALL_ALGO_ENTRIES
+        : ALL_ALGO_ENTRIES.filter(([, meta]) => meta.category === categoryFilter),
+    [categoryFilter],
+  );
 
   const opps = state?.recent_opportunities ?? [];
   const filtered = useMemo(() => {
@@ -31,22 +43,29 @@ export default function OpportunitiesPage({
     return opps.filter((opp) => {
       const algoKey = classifyOpportunityAlgoKey(opp);
       const cat = STRATEGY_ALGO_META[algoKey]?.category;
-      const algoOk = algoFilter === 'all' || algoFilter === algoKey || algoFilter === cat;
-      if (!algoOk) return false;
+      const categoryOk = categoryFilter === 'all' || cat === categoryFilter;
+      const algoOk = algoFilter === 'all' || algoKey === algoFilter;
+      if (!categoryOk || !algoOk) return false;
       if (!q) return true;
       return (
         String(opp.summary || '').toUpperCase().includes(q) ||
         String(opp.route_key || '').toUpperCase().includes(q)
       );
     });
-  }, [opps, algoFilter, symbolFilter]);
+  }, [opps, categoryFilter, algoFilter, symbolFilter]);
+
+  /** 切换一级算法大类时同步重置细分算法筛选，避免保留已不属于当前大类的旧选中项。 */
+  const handleSelectCategory = (nextCategory: string) => {
+    setCategoryFilter(nextCategory);
+    setAlgoFilter('all');
+  };
 
   return (
     <section id="view-adm-opportunities" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
         <div className="segmented">
           {[
-            ['all', t('全部 17 大算法', 'All 17 Algos')],
+            ['all', t(`全部 ${ALL_ALGO_ENTRIES.length} 大算法`, `All ${ALL_ALGO_ENTRIES.length} Algos`)],
             ['cat_spread', t('跨所价差', 'Spread')],
             ['cat_funding', t('资金费率', 'Funding')],
             ['cat_cycle', t('环路与插针', 'Cycle & Sniper')],
@@ -55,8 +74,8 @@ export default function OpportunitiesPage({
             <button
               key={k}
               type="button"
-              className={`seg-btn ${algoFilter === k ? 'is-active' : ''}`}
-              onClick={() => setAlgoFilter(k)}
+              className={`seg-btn ${categoryFilter === k ? 'is-active' : ''}`}
+              onClick={() => handleSelectCategory(k)}
             >
               {labelTxt}
             </button>
@@ -74,7 +93,14 @@ export default function OpportunitiesPage({
       </div>
 
       <div className="segmented" style={{ overflowX: 'auto' }}>
-        {Object.entries(STRATEGY_ALGO_META).map(([key, meta]) => (
+        <button
+          type="button"
+          className={`seg-btn ${algoFilter === 'all' ? 'is-active' : ''}`}
+          onClick={() => setAlgoFilter('all')}
+        >
+          {t('全部', 'All')}
+        </button>
+        {visibleAlgoEntries.map(([key, meta]) => (
           <button
             key={key}
             type="button"
