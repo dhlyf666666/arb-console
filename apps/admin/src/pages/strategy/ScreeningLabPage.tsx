@@ -1,0 +1,826 @@
+/**
+ * 13 家族 6 关历史回测筛选实验室与 24 组 Binance 100U 前向模拟试跑控制台（Apple HIG 规范）。
+ */
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { fmtDateTime, fmtNum, fmtSignedUsd, fmtUsd, useI18n } from '@arb/web-core';
+import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
+import type { ConfirmDialogState } from '../../components/ConfirmDialog';
+
+interface TrialVirtualPosition {
+  symbol: string;
+  direction: number;
+  quantity: string;
+  entry_price: string;
+  last_price: string;
+  notional_usd: string;
+  stop_price?: string | null;
+  take_profit_price?: string | null;
+  unrealized_pnl_usd: string;
+}
+
+interface TrialTradeRecord {
+  trade_id: string;
+  symbol: string;
+  direction: number;
+  entry_price: string;
+  exit_price: string;
+  notional_usd: string;
+  net_pnl_usd: string;
+  fee_usd: string;
+  closed_at_ms: number;
+  exit_reason: string;
+}
+
+interface KlineTrialLedgerView {
+  strategy_id: string;
+  title_zh: string;
+  family: string;
+  venue: string;
+  symbols: string[];
+  timeframe: string;
+  gate_tier: string;
+  enabled: boolean;
+  circuit_broken: boolean;
+  circuit_break_reason?: string | null;
+  initial_capital_usd: string;
+  realized_pnl_usd: string;
+  fees_paid_usd: string;
+  funding_net_usd: string;
+  unrealized_pnl_usd: string;
+  equity_usd: string;
+  current_drawdown_pct: string;
+  max_drawdown_pct: string;
+  max_drawdown_circuit_breaker_pct: string;
+  trades_count: number;
+  winning_trades_count: number;
+  last_evaluated_bar_close_ms: number;
+  last_synced_at_ms: number;
+  latest_indicator_summary: string;
+  param_summary_zh: string;
+  positions: TrialVirtualPosition[];
+  recent_trades: TrialTradeRecord[];
+}
+
+interface KlineTrialPortfolioSummary {
+  total_strategies: number;
+  passed_6_count: number;
+  passed_5_count: number;
+  active_count: number;
+  open_positions_count: number;
+  circuit_broken_count: number;
+  total_initial_usd: string;
+  total_equity_usd: string;
+  total_net_pnl_usd: string;
+  total_fees_usd: string;
+  total_funding_net_usd: string;
+  last_binance_sync_ms: number;
+}
+
+interface FamilyScreeningSummary {
+  family: string;
+  label_zh: string;
+  round: number;
+  tested_count: number;
+  passed_first_four: number;
+  passed_all_six: number;
+  median_is_return_pct: string;
+  median_oos_return_pct: string;
+}
+
+interface EquityCurvePoint {
+  timestamp_ms: number;
+  equity_usd: string;
+  benchmark_usd: string;
+}
+
+interface CandidateScreeningResult {
+  strategy_id: string;
+  title_zh: string;
+  family: string;
+  symbols: string[];
+  timeframe: string;
+  param_summary_zh: string;
+  is_return_pct: string;
+  oos_return_pct: string;
+  oos_benchmark_return_pct: string;
+  oos_sharpe: string;
+  oos_max_drawdown_pct: string;
+  full_max_drawdown_pct: string;
+  full_trades: number;
+  oos_trades: number;
+  oos_max_single_win_share_pct?: string | null;
+  gate_results: boolean[];
+  gates_passed: number;
+  passed_all_six: boolean;
+  equity_curve: EquityCurvePoint[];
+  candidate: Record<string, unknown>;
+}
+
+interface ScreeningLabReport {
+  run_id: string;
+  venue: string;
+  lookback_days: number;
+  created_at_ms: number;
+  is_split_timestamp_ms: number;
+  total_candidates: number;
+  funnel_counts: number[];
+  family_summaries: FamilyScreeningSummary[];
+  leaderboard: CandidateScreeningResult[];
+}
+
+const FUNNEL_LABELS_ZH = [
+  '全部候选配置（13 个家族）',
+  '第 1 关：样本外扣费收益 > 0',
+  '第 2 关：样本外回撤 ≤ 15% 且全周期 ≤ 25%',
+  '第 3 关：全周期 ≥ 12 笔且样本外 ≥ 4 笔',
+  '第 4 关：样本外跑赢基准且夏普 > 0.5',
+  '第 5 关：样本内（上涨期）收益 ≥ 0',
+  '第 6 关：样本外最大单笔盈利占比 ≤ 60%',
+];
+
+export default function ScreeningLabPage({
+  apiConfig,
+  onToast,
+  onRequestConfirm,
+}: {
+  apiConfig: ApiClientConfig;
+  onToast: (msg: string, isError?: boolean) => void;
+  onRequestConfirm: (opts: Omit<ConfirmDialogState, 'open'>) => Promise<boolean>;
+}): React.ReactElement {
+  const { t } = useI18n();
+  const [tab, setTab] = useState<'trials' | 'lab'>('trials');
+  const [loading, setLoading] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [runningLab, setRunningLab] = useState(false);
+
+  const [summary, setSummary] = useState<KlineTrialPortfolioSummary | null>(null);
+  const [trials, setTrials] = useState<KlineTrialLedgerView[]>([]);
+  const [report, setReport] = useState<ScreeningLabReport | null>(null);
+
+  const [tierFilter, setTierFilter] = useState<'all' | 't6' | 't5' | 'open' | 'cb'>('all');
+  const [symFilter, setSymFilter] = useState<string>('ALL');
+
+  const [labVenue, setLabVenue] = useState<'binance' | 'hyperliquid'>('binance');
+  const [labDays, setLabDays] = useState('190');
+  const [labFamily, setLabFamily] = useState<string>('all');
+  const [labScope, setLabScope] = useState<'all' | 'p6' | 'p5'>('all');
+
+  const [pineModal, setPineModal] = useState<{
+    id: string;
+    title: string;
+    summary: string;
+    code: string;
+    trades: TrialTradeRecord[];
+  } | null>(null);
+
+  const fetchOverview = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await adminApiFetch<{
+        ok: boolean;
+        summary?: KlineTrialPortfolioSummary;
+        trials?: KlineTrialLedgerView[];
+        latest_report?: ScreeningLabReport | null;
+      }>(apiConfig, '/api/admin/kline-lab/overview');
+      if (res.ok) {
+        setSummary(res.summary ?? null);
+        setTrials(res.trials ?? []);
+        if (res.latest_report) setReport(res.latest_report);
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setLoading(false);
+    }
+  }, [apiConfig, onToast]);
+
+  useEffect(() => {
+    void fetchOverview();
+    const timer = setInterval(() => void fetchOverview(), 20_000);
+    return () => clearInterval(timer);
+  }, [fetchOverview]);
+
+  const handleSyncNow = async () => {
+    setSyncing(true);
+    try {
+      const res = await adminApiFetch<{
+        ok: boolean;
+        seeded: number;
+        summary: KlineTrialPortfolioSummary;
+        trials: KlineTrialLedgerView[];
+      }>(apiConfig, '/api/admin/kline-lab/trials/seed-verified-24', { method: 'POST' });
+      if (res.ok) {
+        setSummary(res.summary);
+        setTrials(res.trials);
+        onToast(t(`Binance K线与 24 组模拟账本同步完成（新补 ${res.seeded} 组）`, `Synced Binance trials (+${res.seeded})`));
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const handleRunScreening = async () => {
+    const daysNum = Math.max(60, Math.min(365, Number(labDays) || 190));
+    setRunningLab(true);
+    try {
+      const res = await adminApiFetch<{ ok: boolean; report?: ScreeningLabReport }>(
+        apiConfig,
+        '/api/admin/kline-lab/run-screening',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            venue: labVenue,
+            lookback_days: daysNum,
+            config: {
+              venue: labVenue,
+              initial_capital_usd: '100',
+              taker_fee_bps: '4.5',
+              maker_fee_bps: '2.0',
+              slippage_bps: '3.0',
+              min_notional_usd: '10',
+            },
+          }),
+        }
+      );
+      if (res.ok && res.report) {
+        setReport(res.report);
+        onToast(
+          t(
+            `完成 ${res.report.total_candidates} 组回测筛选：${res.report.funnel_counts[6]} 组 6 关全过`,
+            `Screened ${res.report.total_candidates} configs: ${res.report.funnel_counts[6]} passed all 6 gates`
+          )
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setRunningLab(false);
+    }
+  };
+
+  const handleToggleTrial = async (row: KlineTrialLedgerView) => {
+    const nextEnabled = !row.enabled;
+    const resetCb = row.circuit_broken && nextEnabled;
+    if (resetCb) {
+      const ok = await onRequestConfirm({
+        title: t('重置回撤熔断并恢复模拟试跑', 'Reset Drawdown Circuit Breaker'),
+        message: t(
+          `确认重置 ${row.strategy_id} 的 15% 回撤熔断锁并重新启用吗？`,
+          `Reset 15% drawdown breaker and resume ${row.strategy_id}?`
+        ),
+        confirmLabel: t('确认重置并启用', 'Reset & Resume'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+    try {
+      await adminApiFetch(apiConfig, `/api/admin/kline-lab/trials/${encodeURIComponent(row.strategy_id)}/toggle`, {
+        method: 'POST',
+        body: JSON.stringify({ enabled: nextEnabled, reset_circuit_breaker: resetCb }),
+      });
+      await fetchOverview();
+      onToast(nextEnabled ? t(`已启用 ${row.strategy_id}`, `Resumed ${row.strategy_id}`) : t(`已暂停 ${row.strategy_id}`, `Paused ${row.strategy_id}`));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleCloseTrial = async (row: KlineTrialLedgerView) => {
+    const ok = await onRequestConfirm({
+      title: t('手动平掉模拟持仓', 'Close Virtual Positions'),
+      message: t(`确认立即以最新价平掉 ${row.strategy_id} 的全部虚拟持仓吗？`, `Close all virtual positions for ${row.strategy_id}?`),
+      confirmLabel: t('确认平仓', 'Close Now'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await adminApiFetch(apiConfig, `/api/admin/kline-lab/trials/${encodeURIComponent(row.strategy_id)}/close`, {
+        method: 'POST',
+      });
+      await fetchOverview();
+      onToast(t(`已平掉 ${row.strategy_id} 模拟持仓`, `Closed ${row.strategy_id}`));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handleOpenPine = async (strategyId: string, trades: TrialTradeRecord[] = []) => {
+    try {
+      const res = await adminApiFetch<{
+        ok: boolean;
+        title_zh: string;
+        param_summary_zh: string;
+        pine_script: string;
+      }>(apiConfig, `/api/admin/kline-lab/pinescript/${encodeURIComponent(strategyId)}`);
+      if (res.ok) {
+        setPineModal({
+          id: strategyId,
+          title: res.title_zh,
+          summary: res.param_summary_zh,
+          code: res.pine_script,
+          trades,
+        });
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const handlePromote = async (item: CandidateScreeningResult) => {
+    try {
+      await adminApiFetch(apiConfig, '/api/admin/kline-lab/trials/promote', {
+        method: 'POST',
+        body: JSON.stringify({
+          candidate: item.candidate,
+          gate_tier: item.passed_all_six ? 'passed_6_gates' : item.gates_passed >= 5 ? 'passed_5_gates' : 'promoted',
+        }),
+      });
+      onToast(t(`已加入 Binance 100U 模拟试跑：${item.strategy_id}`, `Promoted ${item.strategy_id}`));
+      await fetchOverview();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const filteredTrials = useMemo(() => {
+    return trials.filter((row) => {
+      if (tierFilter === 't6' && row.gate_tier !== 'passed_6_gates') return false;
+      if (tierFilter === 't5' && row.gate_tier !== 'passed_5_gates') return false;
+      if (tierFilter === 'open' && row.positions.length === 0) return false;
+      if (tierFilter === 'cb' && !row.circuit_broken) return false;
+      if (symFilter === 'PAIR') return row.symbols.length > 1;
+      if (symFilter !== 'ALL' && !row.symbols.some((s) => s.startsWith(symFilter))) return false;
+      return true;
+    });
+  }, [trials, tierFilter, symFilter]);
+
+  const filteredLeaderboard = useMemo(() => {
+    if (!report) return [];
+    return report.leaderboard.filter((r) => {
+      if (labFamily !== 'all' && r.family !== labFamily) return false;
+      if (labScope === 'p6' && !r.passed_all_six) return false;
+      if (labScope === 'p5' && r.gates_passed < 5) return false;
+      return true;
+    });
+  }, [report, labFamily, labScope]);
+
+  const maxFunnel = report?.funnel_counts[0] || 1;
+  const topWinners = useMemo(
+    () => (report?.leaderboard ?? []).filter((r) => r.passed_all_six && r.equity_curve.length > 1).slice(0, 4),
+    [report]
+  );
+
+  return (
+    <section id="view-adm-screening-lab" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', gap: 6, background: 'var(--fill-2)', padding: 4, borderRadius: 10 }}>
+          <button
+            type="button"
+            className={tab === 'trials' ? 'btn btn-primary' : 'btn'}
+            onClick={() => setTab('trials')}
+          >
+            {t(`Binance 模拟试跑 (${trials.length}组)`, `Binance Paper Trials (${trials.length})`)}
+          </button>
+          <button
+            type="button"
+            className={tab === 'lab' ? 'btn btn-primary' : 'btn'}
+            onClick={() => setTab('lab')}
+          >
+            {t('13 家族 6 关回测筛选实验室', '13-Family 6-Gate Screening Lab')}
+          </button>
+        </div>
+        <button type="button" className="btn" onClick={() => void handleSyncNow()} disabled={syncing || loading}>
+          {syncing ? t('同步 Binance K线中...', 'Syncing Binance...') : t('立即同步 Binance K 线', 'Sync Binance Klines')}
+        </button>
+      </div>
+
+      {tab === 'trials' && (
+        <>
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-label">{t('模拟账本总权益 / 初始本金', 'Total Trial Equity / Initial')}</div>
+              <div className="kpi-value mono">{fmtUsd(summary?.total_equity_usd ?? '2400')} / {fmtUsd(summary?.total_initial_usd ?? '2400')}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{t('扣费与资金费后净盈亏', 'Net PnL (Fees + Funding)')}</div>
+              <div className="kpi-value mono">{fmtSignedUsd(summary?.total_net_pnl_usd ?? '0', 4)}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{t('策略分布（6关全过 / 过前5关）', 'Tier Distribution (6G / 5G)')}</div>
+              <div className="kpi-value mono">
+                {summary?.passed_6_count ?? 0} / {summary?.passed_5_count ?? 0}
+              </div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{t('运行中 / 持仓中 / 回撤熔断', 'Active / Open / Breaker')}</div>
+              <div className="kpi-value mono">
+                {summary?.active_count ?? 0} / {summary?.open_positions_count ?? 0} / {summary?.circuit_broken_count ?? 0}
+              </div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {(
+                  [
+                    ['all', `全部 (${trials.length})`],
+                    ['t6', `6 关全过 (${trials.filter((x) => x.gate_tier === 'passed_6_gates').length})`],
+                    ['t5', `过前 5 关 (${trials.filter((x) => x.gate_tier === 'passed_5_gates').length})`],
+                    ['open', `持仓中 (${trials.filter((x) => x.positions.length > 0).length})`],
+                    ['cb', `已熔断 (${trials.filter((x) => x.circuit_broken).length})`],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className={tierFilter === k ? 'btn btn-primary' : 'btn'}
+                    onClick={() => setTierFilter(k)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <select value={symFilter} onChange={(e) => setSymFilter(e.target.value)}>
+                  <option value="ALL">{t('全部币种', 'All Symbols')}</option>
+                  <option value="BTC">BTC</option>
+                  <option value="ETH">ETH</option>
+                  <option value="SOL">SOL</option>
+                  <option value="PAIR">{t('跨币种配对', 'Pairs')}</option>
+                </select>
+                <span className="muted mono" style={{ fontSize: 12 }}>
+                  {summary?.last_binance_sync_ms ? `${t('上次同步', 'Synced')}: ${fmtDateTime(summary.last_binance_sync_ms)}` : ''}
+                </span>
+              </div>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t('策略 ID / 分组', 'Strategy')}</th>
+                    <th>{t('币种 / 周期', 'Symbol / TF')}</th>
+                    <th>{t('精确参数与实时指标', 'Params & Live Indicators')}</th>
+                    <th>{t('虚拟持仓', 'Open Position')}</th>
+                    <th>{t('权益 (100U)', 'Equity')}</th>
+                    <th>{t('回撤 / 15%熔断', 'Drawdown')}</th>
+                    <th>{t('成交 / 费率 / 资金费', 'Trades / Fees / Fund')}</th>
+                    <th>{t('操作', 'Actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredTrials.map((row) => {
+                    const ddNum = Number(row.current_drawdown_pct) || 0;
+                    const eqDiff = Number(row.equity_usd) - Number(row.initial_capital_usd);
+                    return (
+                      <tr key={row.strategy_id}>
+                        <td>
+                          <div className="mono" style={{ fontWeight: 600 }}>{row.strategy_id}</div>
+                          <div style={{ display: 'flex', gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
+                            <span className={row.gate_tier === 'passed_6_gates' ? 'pill pill-ok' : 'pill pill-warn'}>
+                              {row.gate_tier === 'passed_6_gates' ? '6关全过' : row.gate_tier === 'passed_5_gates' ? '过前5关' : '实验室晋升'}
+                            </span>
+                            {row.circuit_broken && <span className="pill pill-err">已熔断</span>}
+                          </div>
+                        </td>
+                        <td className="mono">
+                          <div>{row.symbols.map((s) => s.replace('/USDT', '')).join('/')}</div>
+                          <div className="muted" style={{ fontSize: 12 }}>{row.timeframe} · Binance</div>
+                        </td>
+                        <td style={{ maxWidth: 320 }}>
+                          <div style={{ fontSize: 12 }}>{row.param_summary_zh}</div>
+                          <div className="muted mono" style={{ fontSize: 11, marginTop: 2 }}>{row.latest_indicator_summary}</div>
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          {row.positions.length === 0 ? (
+                            <span className="muted">{t('空仓等待', 'Flat')}</span>
+                          ) : (
+                            row.positions.map((p) => (
+                              <div key={p.symbol}>
+                                <span className={p.direction > 0 ? 'pos' : 'neg'}>
+                                  {p.direction > 0 ? '多' : '空'} {p.symbol.replace('/USDT', '')}
+                                </span>{' '}
+                                {fmtUsd(p.notional_usd)} @ {fmtNum(p.entry_price, 2)}
+                              </div>
+                            ))
+                          )}
+                        </td>
+                        <td className="mono">
+                          <div>{fmtUsd(row.equity_usd, 2)}</div>
+                          <div className={eqDiff >= 0 ? 'pos' : 'neg'} style={{ fontSize: 12 }}>
+                            {fmtSignedUsd(eqDiff, 2)}
+                          </div>
+                        </td>
+                        <td className="mono" style={{ minWidth: 110 }}>
+                          <div>{fmtNum(row.current_drawdown_pct, 2)}% / {fmtNum(row.max_drawdown_pct, 2)}%</div>
+                          <div style={{ height: 4, background: 'var(--fill-2)', borderRadius: 4, marginTop: 4 }}>
+                            <div
+                              style={{
+                                height: 4,
+                                width: `${Math.min(100, (ddNum / 15) * 100)}%`,
+                                borderRadius: 4,
+                                background: ddNum >= 12 ? 'var(--accent-red)' : ddNum >= 7 ? 'var(--accent-amber)' : 'var(--accent-green)',
+                              }}
+                            />
+                          </div>
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          <div>{row.trades_count} 笔</div>
+                          <div className="muted">费 {fmtUsd(row.fees_paid_usd, 3)} / 资 {fmtSignedUsd(row.funding_net_usd, 3)}</div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            <button type="button" className="btn" onClick={() => void handleOpenPine(row.strategy_id, row.recent_trades)}>
+                              Pine/明细
+                            </button>
+                            {row.positions.length > 0 && (
+                              <button type="button" className="btn btn-danger" onClick={() => void handleCloseTrial(row)}>
+                                {t('平仓', 'Close')}
+                              </button>
+                            )}
+                            <button type="button" className="btn" onClick={() => void handleToggleTrial(row)}>
+                              {row.circuit_broken ? t('重置', 'Reset') : row.enabled ? t('暂停', 'Pause') : t('启用', 'Resume')}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {filteredTrials.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="muted" style={{ textAlign: 'center', padding: 24 }}>
+                        {t('暂无匹配策略，请点击右上角「立即同步 Binance K 线」。', 'No matching trials.')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {tab === 'lab' && (
+        <>
+          <div className="panel">
+            <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <h3 className="panel-title">{t('13 家族 6 关回测筛选实验室（t 收盘算信号 · t+1 开盘成交）', '13-Family 6-Gate Screening Lab')}</h3>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                <select value={labVenue} onChange={(e) => setLabVenue(e.target.value as 'binance' | 'hyperliquid')}>
+                  <option value="binance">Binance USDT-M</option>
+                  <option value="hyperliquid">Hyperliquid</option>
+                </select>
+                <input
+                  className="mono"
+                  type="number"
+                  min={60}
+                  max={365}
+                  value={labDays}
+                  onChange={(e) => setLabDays(e.target.value)}
+                  style={{ width: 84 }}
+                />
+                <span className="muted">{t('天', 'days')}</span>
+                <button type="button" className="btn btn-primary" onClick={() => void handleRunScreening()} disabled={runningLab}>
+                  {runningLab ? t('回测筛选计算中...', 'Screening...') : t('运行 13 家族 6 关回测', 'Run 13-Family Screening')}
+                </button>
+              </div>
+            </div>
+
+            {report ? (
+              <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {FUNNEL_LABELS_ZH.map((label, idx) => {
+                    const count = report.funnel_counts[idx] ?? 0;
+                    const widthPct = Math.max(2, Math.round((count / maxFunnel) * 100));
+                    return (
+                      <div key={label} style={{ display: 'grid', gridTemplateColumns: '280px 1fr 72px', gap: 12, alignItems: 'center' }}>
+                        <span style={{ fontSize: 13 }}>{label}</span>
+                        <div style={{ height: 10, background: 'var(--fill-2)', borderRadius: 6, overflow: 'hidden' }}>
+                          <div style={{ width: `${widthPct}%`, height: '100%', background: idx === 6 ? 'var(--accent-green)' : 'var(--accent-fill)', borderRadius: 6 }} />
+                        </div>
+                        <span className="mono" style={{ textAlign: 'right', fontWeight: idx === 6 ? 700 : 400 }}>{count} 组</span>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {topWinners.length > 0 && <EquityCurveChart curves={topWinners} />}
+
+                <div className="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t('策略家族', 'Family')}</th>
+                        <th>{t('轮次', 'Round')}</th>
+                        <th>{t('测试组数', 'Tested')}</th>
+                        <th>{t('过前 4 关', 'First 4')}</th>
+                        <th>{t('6 关全过', 'All 6')}</th>
+                        <th>{t('IS 收益中位数', 'IS Median')}</th>
+                        <th>{t('OOS 收益中位数', 'OOS Median')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {report.family_summaries.map((f) => (
+                        <tr key={f.family}>
+                          <td>{f.label_zh}</td>
+                          <td className="mono">R{f.round}</td>
+                          <td className="mono">{f.tested_count}</td>
+                          <td className="mono">{f.passed_first_four}</td>
+                          <td className="mono" style={{ fontWeight: f.passed_all_six > 0 ? 700 : 400 }}>{f.passed_all_six}</td>
+                          <td className="mono">{f.median_is_return_pct}%</td>
+                          <td className="mono">{f.median_oos_return_pct}%</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="panel-body muted">
+                {t('尚未生成回测筛选报告，点击右上角「运行 13 家族 6 关回测」开始扫描。', 'Click Run to execute screening.')}
+              </div>
+            )}
+          </div>
+
+          {report && (
+            <div className="panel">
+              <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <select value={labFamily} onChange={(e) => setLabFamily(e.target.value)}>
+                    <option value="all">{t('全部 13 个家族', 'All 13 Families')}</option>
+                    {report.family_summaries.map((f) => (
+                      <option key={f.family} value={f.family}>{f.label_zh}</option>
+                    ))}
+                  </select>
+                  <select value={labScope} onChange={(e) => setLabScope(e.target.value as 'all' | 'p6' | 'p5')}>
+                    <option value="all">{t(`全部 (${report.total_candidates} 组)`, `All (${report.total_candidates})`)}</option>
+                    <option value="p6">{t('仅 6 关全过', 'Passed All 6')}</option>
+                    <option value="p5">{t('过 5 关及以上', 'Passed >= 5')}</option>
+                  </select>
+                </div>
+                <span className="muted mono" style={{ fontSize: 12 }}>
+                  {report.venue.toUpperCase()} · {report.lookback_days}d · {filteredLeaderboard.length} 组
+                </span>
+              </div>
+              <div className="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>{t('策略', 'Strategy')}</th>
+                      <th>{t('币种 / 周期', 'Symbol / TF')}</th>
+                      <th>IS %</th>
+                      <th>OOS %</th>
+                      <th>OOS {t('夏普', 'Sharpe')}</th>
+                      <th>{t('单笔占比', 'Max Win%')}</th>
+                      <th>OOS {t('回撤', 'DD%')}</th>
+                      <th>{t('笔数', 'Trades')}</th>
+                      <th>{t('6 关状态', '6 Gates')}</th>
+                      <th>{t('操作', 'Actions')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredLeaderboard.slice(0, 100).map((r) => (
+                      <tr key={r.strategy_id}>
+                        <td>
+                          <div className="mono" style={{ fontWeight: 600 }}>{r.strategy_id}</div>
+                          <div className="muted" style={{ fontSize: 11 }}>{r.param_summary_zh}</div>
+                        </td>
+                        <td className="mono">{r.symbols.map((s) => s.replace('/USDT', '')).join('/')} · {r.timeframe}</td>
+                        <td className={`mono ${Number(r.is_return_pct) >= 0 ? 'pos' : 'neg'}`}>{r.is_return_pct}%</td>
+                        <td className={`mono ${Number(r.oos_return_pct) >= 0 ? 'pos' : 'neg'}`}>{r.oos_return_pct}%</td>
+                        <td className="mono">{r.oos_sharpe}</td>
+                        <td className="mono">{r.oos_max_single_win_share_pct ? `${r.oos_max_single_win_share_pct}%` : '—'}</td>
+                        <td className="mono">{r.oos_max_drawdown_pct}%</td>
+                        <td className="mono">{r.full_trades} ({r.oos_trades})</td>
+                        <td className="mono">
+                          {r.gate_results.map((ok, i) => (
+                            <span key={i} className={ok ? 'pos' : 'neg'} style={{ marginRight: 2 }}>
+                              {ok ? '✓' : '✗'}
+                            </span>
+                          ))}
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4 }}>
+                            <button type="button" className="btn" onClick={() => void handleOpenPine(r.strategy_id)}>Pine</button>
+                            <button type="button" className="btn btn-primary" onClick={() => void handlePromote(r)}>+ 试跑</button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {pineModal && (
+        <div className="modal-backdrop" onClick={() => setPineModal(null)}>
+          <div className="modal-card" style={{ maxWidth: 760 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h3 className="panel-title mono">{pineModal.id}</h3>
+                <div className="muted" style={{ fontSize: 12 }}>{pineModal.title} · {pineModal.summary}</div>
+              </div>
+              <button type="button" className="btn" onClick={() => setPineModal(null)}>{t('关闭', 'Close')}</button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>TradingView Pine Script v5</strong>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(pineModal.code);
+                    onToast(t('已复制 Pine Script 到剪贴板', 'Copied Pine Script'));
+                  }}
+                >
+                  {t('复制脚本', 'Copy Script')}
+                </button>
+              </div>
+              <pre className="mono" style={{ background: 'var(--bg-2)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 280, fontSize: 12 }}>
+                {pineModal.code}
+              </pre>
+              {pineModal.trades.length > 0 && (
+                <div className="table-wrap" style={{ maxHeight: 220 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t('时间', 'Closed')}</th>
+                        <th>{t('方向', 'Side')}</th>
+                        <th>{t('入场 / 出场', 'Entry / Exit')}</th>
+                        <th>{t('净盈亏', 'Net PnL')}</th>
+                        <th>{t('原因', 'Reason')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pineModal.trades.map((tr) => (
+                        <tr key={tr.trade_id}>
+                          <td className="mono">{fmtDateTime(tr.closed_at_ms)}</td>
+                          <td className={tr.direction > 0 ? 'pos' : 'neg'}>{tr.direction > 0 ? '多' : '空'}</td>
+                          <td className="mono">{fmtNum(tr.entry_price, 2)} → {fmtNum(tr.exit_price, 2)}</td>
+                          <td className={`mono ${Number(tr.net_pnl_usd) >= 0 ? 'pos' : 'neg'}`}>{fmtSignedUsd(tr.net_pnl_usd, 4)}</td>
+                          <td>{tr.exit_reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function EquityCurveChart({ curves }: { curves: CandidateScreeningResult[] }): React.ReactElement {
+  const palette = ['#007aff', '#127632', '#934d00', '#ce2016'];
+  const allVals = curves.flatMap((c) => c.equity_curve.flatMap((p) => [Number(p.equity_usd), Number(p.benchmark_usd)]));
+  const minV = Math.min(...allVals, 80);
+  const maxV = Math.max(...allVals, 120);
+  const span = Math.max(1, maxV - minV);
+  const w = 720;
+  const h = 180;
+  const toPath = (pts: number[]) =>
+    pts
+      .map((v, i) => {
+        const x = (i / Math.max(1, pts.length - 1)) * w;
+        const y = h - ((v - minV) / span) * (h - 20) - 10;
+        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
+  const benchPts = curves[0]?.equity_curve.map((p) => Number(p.benchmark_usd)) ?? [];
+
+  return (
+    <div style={{ background: 'var(--bg-2)', borderRadius: 12, padding: 12 }}>
+      <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 8, fontSize: 12 }}>
+        {curves.map((c, idx) => (
+          <span key={c.strategy_id} className="mono" style={{ color: palette[idx % palette.length] }}>
+            ━ {c.strategy_id} ({c.oos_return_pct}%)
+          </span>
+        ))}
+        <span className="muted mono">┄ 买入持有基准</span>
+      </div>
+      <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 180 }}>
+        {benchPts.length > 1 && (
+          <path d={toPath(benchPts)} fill="none" stroke="var(--label-2)" strokeWidth={1.5} strokeDasharray="4 4" />
+        )}
+        {curves.map((c, idx) => (
+          <path
+            key={c.strategy_id}
+            d={toPath(c.equity_curve.map((p) => Number(p.equity_usd)))}
+            fill="none"
+            stroke={palette[idx % palette.length]}
+            strokeWidth={2}
+          />
+        ))}
+      </svg>
+    </div>
+  );
+}

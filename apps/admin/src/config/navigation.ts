@@ -21,6 +21,7 @@ export type AdminViewId =
   | 'adm-instances'
   | 'adm-wizard'
   | 'adm-backtest'
+  | 'adm-screening-lab'
   | 'adm-opportunities'
   | 'adm-leaderboard'
   | 'adm-quant-ml'
@@ -121,6 +122,13 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
         zh: ['历史回测', '输入延迟和手续费假设，比较不同条件下的策略回测结果。'],
         en: ['Backtests', 'Compare simulated strategy returns under different latency and fee assumptions.'],
         terms: '模拟收益 历史收益 手续费率 backtest',
+      },
+      {
+        view: 'adm-screening-lab',
+        groupId: 'sgrp-strategies',
+        zh: ['回测筛选与试跑', '13 家族 6 关历史回测筛选实验室与 24 组 Binance 100U 前向模拟盘试跑。'],
+        en: ['Screening Lab & Trials', '13-family 6-gate screening lab and 24 Binance 100U forward paper trials.'],
+        terms: '回测筛选 6关 模拟试跑 13家族 24组 Supertrend 信号一 Binance screening lab pine',
       },
       {
         view: 'adm-opportunities',

@@ -450,7 +450,7 @@ describe('Domain Engines: QR, Cash Ledger, Strategy Status & Multi-Frame WS Coal
     expect(STRATEGY_DEPLOY_SPECS.quant_as_market_maker.bestFitZh.length).toBeGreaterThan(5);
     expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(24);
     expect(ADMIN_MENU_GROUPS).toHaveLength(7);
-    expect(ADMIN_PAGE_INDEX.size).toBe(29);
+    expect(ADMIN_PAGE_INDEX.size).toBe(30);
     expect(defaultOptimalLeverageForArchetype('spatial_maker_taker')).toBe(5);
     expect(resolveAccountRegionView({ exchange: 'hyperliquid' }).regionCode).toBe('ap-northeast-1');
 
