@@ -98,6 +98,24 @@
 }
 .account-fee-grid .muted, .account-fee-note { font-size: var(--text-caption-1); }
 .account-fee-note { margin-top: var(--space-2); }
+.account-symbol-fees {
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--fill-2);
+}
+.account-symbol-fees-title {
+  font-size: var(--text-caption-1);
+  font-weight: 600;
+  margin-bottom: var(--space-2);
+}
+.account-symbol-fee-table {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+  font-size: var(--text-caption-1);
+}
 #modal-account .modal-actions .btn-tinted { margin-right: auto; }
 /* 为密钥摘要和录入状态保留相近的空间，窄屏按内容伸缩。 */
 @media (min-width: 900px) and (min-height: 700px) {

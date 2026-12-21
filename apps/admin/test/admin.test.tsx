@@ -36,6 +36,7 @@ import {
   trimQuantityZeros,
 } from '@arb/web-core';
 import { App } from '../src/App';
+import type { ExchangeAccount } from '../src/types/domain';
 import {
   buildAdminWsSubscribeFrame,
   ingestAdminWsRawMessage,
@@ -637,7 +638,7 @@ describe('账户编辑分段', () => {
     fireEvent.click(screen.getByRole('tab', { name: '交易与费率' }));
     expect(screen.getByRole('tabpanel', { name: '交易与费率' })).toBeTruthy();
     expect(screen.queryByText('自动读取费率')).toBeNull();
-    expect(screen.getByText('交易所自动同步')).toBeTruthy();
+    expect(screen.getByText('交易所精准同步')).toBeTruthy();
     expect(screen.queryByLabelText('现货 Maker (bps)')).toBeNull();
     expect(screen.getByText('2 bps')).toBeTruthy();
     expect(screen.getByText('5 bps')).toBeTruthy();
@@ -657,6 +658,66 @@ describe('账户编辑分段', () => {
     );
     expect(screen.getByRole('tab', { name: '账户与密钥', selected: true })).toBeTruthy();
     expect((screen.getByLabelText('API Key') as HTMLInputElement).value).toBe('');
+  });
+
+  it('无事前费率接口账户显示 VIP0 保守基线与成交校准标签，并展示币对专属覆盖表', () => {
+    const hotcoinAccount: ExchangeAccount = {
+      ...testExchangeAccount,
+      account_id: 'hotcoin-live',
+      label: 'Hotcoin 主网',
+      exchange: 'hotcoin',
+      environment: 'mainnet',
+      spot_maker_bps: 20,
+      spot_taker_bps: 20,
+      perp_maker_bps: 2,
+      perp_taker_bps: 6,
+      fee_source: 'venue_default',
+      spot_fee_origin: 'vip0_baseline',
+      perp_fee_origin: 'vip0_baseline',
+      symbol_fee_overrides: [],
+    };
+    const { rerender } = render(
+      <AccountModal open editingAccount={hotcoinAccount}
+        apiConfig={{ apiOrigin: '', token: null }}
+        onToast={vi.fn()} onSaved={vi.fn()} onClose={vi.fn()} />
+    );
+    fireEvent.click(screen.getByRole('tab', { name: '交易与费率' }));
+    expect(screen.getByText('VIP0 保守基线 + 成交校准')).toBeTruthy();
+    expect(screen.getAllByText('20 bps').length).toBeGreaterThanOrEqual(2);
+
+    rerender(
+      <AccountModal
+        open
+        editingAccount={{
+          ...hotcoinAccount,
+          perp_fee_origin: 'fill_harvested',
+          symbol_fee_overrides: [
+            {
+              symbol: 'USDC/USDT',
+              instrument: 'spot',
+              maker_bps: 0,
+              taker_bps: 0,
+              origin: 'exchange_api',
+            },
+            {
+              symbol: 'BTC/USDT',
+              instrument: 'perp',
+              maker_bps: 2,
+              taker_bps: 4.8,
+              origin: 'fill_harvested',
+            },
+          ],
+        }}
+        apiConfig={{ apiOrigin: '', token: null }}
+        onToast={vi.fn()} onSaved={vi.fn()} onClose={vi.fn()}
+      />
+    );
+    expect(screen.getByText('VIP0 基线 · 已成交校准 1 币对')).toBeTruthy();
+    expect(screen.getByText('币对专属与成交校准费率 (2)')).toBeTruthy();
+    expect(screen.getByText('API 精准')).toBeTruthy();
+    expect(screen.getByText('成交回执校准')).toBeTruthy();
+    expect(screen.getByText('0 / 0 bps')).toBeTruthy();
+    expect(screen.getByText('2 / 4.8 bps')).toBeTruthy();
   });
 });
 
@@ -914,11 +975,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     const onAuthed = vi.fn();
     const { container } = render(
       <I18nProvider>
-        <AuthGate
-          apiOrigin="http://127.0.0.1:8080"
-          onChangeApiOrigin={() => {}}
-          onAuthenticated={onAuthed}
-        />
+        <AuthGate apiOrigin="http://127.0.0.1:8080" onAuthenticated={onAuthed} />
       </I18nProvider>
     );
 

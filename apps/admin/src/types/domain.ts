@@ -144,6 +144,21 @@ export interface ActiveSessionView {
 
 export type ExchangeEnvironment = 'mainnet' | 'exchange_testnet' | 'local_paper';
 
+export type FeeRateOrigin =
+  | 'exchange_api'
+  | 'fill_harvested'
+  | 'vip0_baseline'
+  | 'paper_custom';
+
+export interface SymbolFeeOverride {
+  symbol: string;
+  instrument: InstrumentType;
+  maker_bps: string | number;
+  taker_bps: string | number;
+  origin: FeeRateOrigin;
+  updated_at_ms?: number;
+}
+
 export interface DetectedAccountFeeProfile {
   vip_tier?: string | null;
   spot_maker_bps?: string | number | null;
@@ -153,6 +168,10 @@ export interface DetectedAccountFeeProfile {
   max_orders_per_sec?: number | null;
   rest_weight_per_min?: number | null;
   source: string;
+  spot_fee_origin?: FeeRateOrigin;
+  perp_fee_origin?: FeeRateOrigin;
+  platform_token_fee_discount?: boolean | null;
+  symbol_overrides?: SymbolFeeOverride[];
 }
 
 export type CredentialVerifyOutcome =
@@ -201,6 +220,9 @@ export interface ExchangeAccount {
   vip_tier?: string;
   fee_source?: 'exchange_api' | 'venue_default' | 'paper_custom' | string;
   fee_synced_at_ms?: number | null;
+  spot_fee_origin?: FeeRateOrigin;
+  perp_fee_origin?: FeeRateOrigin;
+  symbol_fee_overrides?: SymbolFeeOverride[];
   platform_token_fee_discount?: boolean;
   spot_maker_bps: string | number;
   spot_taker_bps: string | number;

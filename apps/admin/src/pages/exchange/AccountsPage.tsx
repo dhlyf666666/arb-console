@@ -107,6 +107,30 @@ function AccountPoolTable({ accounts, usage }: {
   );
 }
 
+function formatAccountFeeOriginLabel(account: ExchangeAccount, t: (zh: string, en: string) => string): string {
+  if (account.environment === 'local_paper') return '';
+  const overrides = account.symbol_fee_overrides ?? [];
+  const harvested = overrides.filter((o) => o.origin === 'fill_harvested').length;
+  const apiExact = overrides.filter((o) => o.origin === 'exchange_api').length;
+  if (harvested > 0) {
+    return t(`成交校准 ${harvested} 币对`, `${harvested} fill-calibrated`);
+  }
+  if (account.spot_fee_origin === 'exchange_api' && account.perp_fee_origin === 'exchange_api') {
+    return apiExact > 0
+      ? t(`接口精准 (+${apiExact} 币对)`, `API Exact (+${apiExact})`)
+      : t('接口精准', 'API Exact');
+  }
+  if (account.fee_source === 'exchange_api' && account.exchange !== 'astralx' && account.exchange !== 'hotcoin') {
+    return apiExact > 0
+      ? t(`接口精准 (+${apiExact} 币对)`, `API Exact (+${apiExact})`)
+      : t('接口精准', 'API Exact');
+  }
+  if (account.exchange === 'astralx' && account.fee_source === 'exchange_api') {
+    return t('现货精准·永续基线', 'Spot API · Perp VIP0');
+  }
+  return t('VIP0 保守基线', 'VIP0 Baseline');
+}
+
 /** 显示交易所账户快照和对应账户的操作入口。 */
 function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
   account: ExchangeAccount;
@@ -116,6 +140,7 @@ function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
   onRemove: (account: ExchangeAccount) => void;
 }) {
   const { t } = useI18n();
+  const originLabel = formatAccountFeeOriginLabel(account, t);
   return (
     <tr>
       <td>
@@ -145,9 +170,7 @@ function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
         >
           {t('现货', 'Spot')} M:{account.spot_maker_bps} / T:{account.spot_taker_bps} bps
           {account.vip_tier ? ` · ${account.vip_tier}` : ''}
-          {account.environment !== 'local_paper' && account.fee_source === 'exchange_api'
-            ? ` · ${t('自动', 'Auto')}`
-            : ''}
+          {originLabel ? ` · ${originLabel}` : ''}
         </div>
       </td>
       <td>

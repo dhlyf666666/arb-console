@@ -26,8 +26,8 @@ const DEFAULT_FEE_BY_EXCHANGE: Record<ExchangeId, {
   okx: { vipTier: 'OKX Lv1', spotMaker: '8', spotTaker: '10', perpMaker: '2', perpTaker: '5', maxOrders: '20', restWeight: '1200' },
   bybit: { vipTier: 'VIP0', spotMaker: '10', spotTaker: '10', perpMaker: '2', perpTaker: '5.5', maxOrders: '20', restWeight: '1200' },
   hyperliquid: { vipTier: 'Base Tier', spotMaker: '4', spotTaker: '7', perpMaker: '1.5', perpTaker: '4.5', maxOrders: '20', restWeight: '1200' },
-  astralx: { vipTier: 'VIP0', spotMaker: '10', spotTaker: '10', perpMaker: '1.5', perpTaker: '5', maxOrders: '10', restWeight: '1200' },
-  hotcoin: { vipTier: 'VIP0', spotMaker: '10', spotTaker: '20', perpMaker: '2', perpTaker: '6', maxOrders: '10', restWeight: '1200' },
+  astralx: { vipTier: 'VIP0', spotMaker: '10', spotTaker: '10', perpMaker: '2', perpTaker: '5', maxOrders: '10', restWeight: '1200' },
+  hotcoin: { vipTier: 'VIP0', spotMaker: '20', spotTaker: '20', perpMaker: '2', perpTaker: '6', maxOrders: '10', restWeight: '1200' },
 };
 
 export interface AccountModalProps {
@@ -390,11 +390,14 @@ export function AccountModal({
     if (fees.perp_taker_bps != null) setPerpTakerBps(String(fees.perp_taker_bps));
     if (fees.max_orders_per_sec != null) setMaxOrdersPerSec(String(fees.max_orders_per_sec));
     if (fees.rest_weight_per_min != null) setRestWeightPerMin(String(fees.rest_weight_per_min));
+    if (fees.platform_token_fee_discount != null) {
+      setPlatformTokenFeeDiscount(Boolean(fees.platform_token_fee_discount));
+    }
     const tierSuffix = fees.vip_tier ? ` (${fees.vip_tier})` : '';
     setFeeSyncNote(
       fees.source === 'exchange_api'
-        ? t(`已从交易所实时读取费率${tierSuffix}`, `Synced live fees from exchange${tierSuffix}`)
-        : t(`当前使用交易所标准默认值${tierSuffix}`, `Using venue standard VIP0 defaults${tierSuffix}`)
+        ? t(`已从交易所实时读取精准费率${tierSuffix}`, `Synced exact live fees from exchange${tierSuffix}`)
+        : t(`当前使用 VIP0 保守基线（成交后自动校准）${tierSuffix}`, `Using conservative VIP0 baseline (auto-calibrated from fills)${tierSuffix}`)
     );
   };
 
@@ -647,36 +650,60 @@ export function AccountModal({
   const renderTrading = () => {
     const effectiveEnv: ExchangeEnvironment = clearing ? 'local_paper' : environment;
     const isAutoSyncedFeeEnv = effectiveEnv !== 'local_paper';
-    const isLiveFeeSynced = editingAccount?.fee_source === 'exchange_api'
-      || verifyReport?.detected_fees?.source === 'exchange_api';
+    const spotOrigin = verifyReport?.detected_fees?.spot_fee_origin ?? editingAccount?.spot_fee_origin;
+    const perpOrigin = verifyReport?.detected_fees?.perp_fee_origin ?? editingAccount?.perp_fee_origin;
+    const symbolOverrides = verifyReport?.detected_fees?.symbol_overrides?.length
+      ? verifyReport.detected_fees.symbol_overrides
+      : (editingAccount?.symbol_fee_overrides ?? []);
+    const harvestedCount = symbolOverrides.filter((o) => o.origin === 'fill_harvested').length;
+    const isBothApiSynced = (spotOrigin === 'exchange_api' && perpOrigin === 'exchange_api')
+      || (exchange !== 'astralx' && exchange !== 'hotcoin'
+        && (editingAccount?.fee_source === 'exchange_api' || verifyReport?.detected_fees?.source === 'exchange_api'));
+    const isSpotOnlyApi = exchange === 'astralx'
+      && (spotOrigin === 'exchange_api' || editingAccount?.fee_source === 'exchange_api');
     const syncTimeText = editingAccount?.fee_synced_at_ms
       ? new Date(editingAccount.fee_synced_at_ms).toLocaleTimeString()
       : '';
 
     let feeHeaderTag = <span className="tag">{t('本地模拟自定义', 'Paper Custom')}</span>;
     if (isAutoSyncedFeeEnv) {
-      feeHeaderTag = isLiveFeeSynced
-        ? <span className="tag tag-green">{t('交易所自动同步', 'Auto-Synced')}</span>
-        : <span className="tag">{t('定时自动同步', 'Scheduled Sync')}</span>;
+      if (isBothApiSynced) {
+        feeHeaderTag = <span className="tag tag-green">{t('交易所精准同步', 'Exact API Sync')}</span>;
+      } else if (isSpotOnlyApi) {
+        feeHeaderTag = <span className="tag tag-cyan">{t('现货接口同步 · 永续成交校准', 'Spot API · Perp Fill-Calibrated')}</span>;
+      } else if (harvestedCount > 0) {
+        feeHeaderTag = (
+          <span className="tag tag-green">
+            {t(`VIP0 基线 · 已成交校准 ${harvestedCount} 币对`, `VIP0 · ${harvestedCount} Fill-Calibrated`)}
+          </span>
+        );
+      } else {
+        feeHeaderTag = <span className="tag">{t('VIP0 保守基线 + 成交校准', 'VIP0 Baseline + Fill Calibration')}</span>;
+      }
     }
 
     let autoFeeNote = '';
     if (isAutoSyncedFeeEnv) {
-      if (isLiveFeeSynced) {
-        const suffix = syncTimeText ? t(`（最近同步 ${syncTimeText}）`, ` (last synced ${syncTimeText})`) : '';
+      const suffix = syncTimeText ? t(`（最近同步 ${syncTimeText}）`, ` (last synced ${syncTimeText})`) : '';
+      if (isBothApiSynced) {
         autoFeeNote = t(
-          `由对账服务每 5 分钟定时拉取上报并实时下发执行节点${suffix}`,
-          `Automatically pulled every 5 minutes and pushed to workers${suffix}`
+          `账户基线与活跃币对特殊费率均由对账服务每 5 分钟精准拉取上报并下发执行节点${suffix}`,
+          `Account baseline and per-symbol overrides are synced every 5 minutes and pushed to workers${suffix}`
+        );
+      } else if (isSpotOnlyApi) {
+        autoFeeNote = t(
+          `现货由交易所接口实时同步；永续无事前费率接口，事前按 VIP0 保守基线准入，实盘成交后自动回收校准${suffix}`,
+          `Spot fees sync via API; perp degrades to VIP0 baseline and auto-calibrates from real fills${suffix}`
         );
       } else if (exchange === 'hotcoin') {
         autoFeeNote = t(
-          'Hotcoin 未开放费率查询接口，系统自动按公开 VIP0 标准基线下发执行节点',
-          'Hotcoin exposes no fee query API; public VIP0 baseline is pushed automatically'
+          '该所无事前费率接口：事前按公开 VIP0 保守基线（现货 20/20、永续 2/6 bps）准入，实盘成交后自动从真实成交回执回收校准币对费率',
+          'No pre-trade fee API: starts at conservative VIP0 baseline (spot 20/20, perp 2/6 bps) and auto-calibrates per symbol from real fill receipts'
         );
       } else {
         autoFeeNote = t(
-          '保存后由对账服务自动向交易所定时拉取费率并实时下发执行节点（当前展示 VIP0 基线）',
-          'After saving, fees are pulled on schedule and pushed to workers automatically (VIP0 baseline shown)'
+          '保存后由对账服务定时拉取精准费率；拉取前按公开 VIP0 保守基线准入，实盘成交后自动回收校准',
+          'Exact fees sync on schedule after saving; conservative VIP0 baseline and fill calibration apply before sync'
         );
       }
     }
@@ -744,6 +771,34 @@ export function AccountModal({
           </div>
           {(autoFeeNote || feeSyncNote) && (
             <div className="account-fee-note muted" role="status">{autoFeeNote || feeSyncNote}</div>
+          )}
+          {symbolOverrides.length > 0 && (
+            <div className="account-symbol-fees" aria-label={t('币对专属与成交校准费率', 'Per-symbol and fill-calibrated fees')}>
+              <div className="account-symbol-fees-title muted">
+                {t(`币对专属与成交校准费率 (${symbolOverrides.length})`, `Per-Symbol & Calibrated Fees (${symbolOverrides.length})`)}
+              </div>
+              <div className="account-symbol-fee-table">
+                <span className="muted">{t('币对 / 市场', 'Symbol / Market')}</span>
+                <span className="muted">Maker / Taker</span>
+                <span className="muted">{t('来源', 'Origin')}</span>
+                {symbolOverrides.map((ov) => (
+                  <React.Fragment key={`${ov.symbol}:${ov.instrument}`}>
+                    <span className="mono">
+                      {ov.symbol}{' '}
+                      <span className="muted">{ov.instrument === 'perp' ? t('永续', 'Perp') : t('现货', 'Spot')}</span>
+                    </span>
+                    <span className="mono">{ov.maker_bps} / {ov.taker_bps} bps</span>
+                    <span>
+                      <span className={`tag ${ov.origin === 'exchange_api' ? 'tag-green' : 'tag-cyan'}`}>
+                        {ov.origin === 'exchange_api'
+                          ? t('API 精准', 'API Exact')
+                          : t('成交回执校准', 'Fill Calibrated')}
+                      </span>
+                    </span>
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
           )}
           <label className="account-choice">
             <input
