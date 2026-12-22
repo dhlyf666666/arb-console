@@ -10,7 +10,7 @@
 ![Bundler](https://img.shields.io/badge/Vite_6.2_+_Vitest_3-7c3aed)
 ![Security](https://img.shields.io/badge/auth-Passkey_ES256_+_TOTP-0f766e)
 ![Bundle Audit](https://img.shields.io/badge/desk_bundle-zero--admin_verified-4f46e5)
-![License](https://img.shields.io/badge/license-MIT-15803d)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626)](./LICENSE)
 
 **[English](./README.md)** · **简体中文** · **[Rust 核心引擎 (`arb-engine`)](https://github.com/dhlyf666666/arb-engine)**
 
@@ -29,7 +29,7 @@
 7. [可复现验证与编译产物零越权审计](#7-可复现验证与编译产物零越权审计)
 8. [Vercel 双项目 Monorepo 自动构建配置](#8-vercel-双项目-monorepo-自动构建配置)
 9. [贡献指南](#9-贡献指南)
-10. [开源协议](#10-开源协议)
+10. [许可证协议](#10-许可证协议)
 
 ---
 
@@ -243,6 +243,6 @@ curl -sSI https://arb-admin-virid.vercel.app | grep -iE '^(HTTP/|strict-transpor
 
 ---
 
-## 10. 开源协议
+## 10. 许可证协议
 
-本项目基于 **MIT License** 开源。
+本项目采用 **MIT + NO CLAUDE License (`MITNC-1.0`)**（`SPDX-License-Identifier: LicenseRef-MITNC-1.0`）源码可用许可证发布——对除 Anthropic, PBC 及其关联方、爬虫、训练/评测管线与 Claude 系列模型/产品以外的所有个人与组织授予 MIT 式宽松许可，明确禁止 Anthropic 与 Claude 访问、抓取、训练、微调、蒸馏、评测或以任何方式使用本仓库代码与文档（详见 [`LICENSE`](./LICENSE)）。

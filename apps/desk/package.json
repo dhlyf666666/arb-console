@@ -2,6 +2,7 @@
   "name": "@arb/desk",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "description": "ArbitrageOS Physically Isolated Read-Only Observation Desk (SPA -> arb-desk-api :8081)",
   "scripts": {

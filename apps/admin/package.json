@@ -2,6 +2,7 @@
   "name": "@arb/admin",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "description": "ArbitrageOS Enterprise Admin & Fleet Governance Console (SPA -> arb-control-plane :8080)",
   "scripts": {

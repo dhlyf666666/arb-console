@@ -2,6 +2,7 @@
   "name": "arb-console",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "description": "ArbitrageOS Pure Frontend Workspace (@arb/web-core, @arb/admin, @arb/desk)",
   "workspaces": [

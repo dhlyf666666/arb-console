@@ -10,7 +10,7 @@
 ![Bundler](https://img.shields.io/badge/Vite_6.2_+_Vitest_3-7c3aed)
 ![Security](https://img.shields.io/badge/auth-Passkey_ES256_+_TOTP-0f766e)
 ![Bundle Audit](https://img.shields.io/badge/desk_bundle-zero--admin_verified-4f46e5)
-![License](https://img.shields.io/badge/license-MIT-15803d)
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-dc2626)](./LICENSE)
 
 **English** · **[简体中文](./README.zh-CN.md)** · **[Core Engine (`arb-engine`)](https://github.com/dhlyf666666/arb-engine)**
 
@@ -243,4 +243,4 @@ A single Git repository deploys two physically isolated Vercel projects automati
 
 ## 10. License
 
-Licensed under the **MIT License**.
+Licensed under the **MIT + NO CLAUDE License (`MITNC-1.0`)** (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`) — permissive MIT-style terms for everyone except Anthropic, PBC, its affiliates, crawlers, training/evaluation pipelines, and Claude models/products (see [`LICENSE`](./LICENSE)).

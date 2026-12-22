@@ -2,6 +2,7 @@
   "name": "@arb/web-core",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
   "type": "module",
   "description": "Zero-admin shared foundation for ArbitrageOS consoles: Apple HIG CSS tokens, i18n, BigInt dual-leg reconciliation math, WebAuthn codecs, 22-strategy specs, and records attribution engine.",
   "exports": {
