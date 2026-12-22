@@ -437,7 +437,9 @@ export default function InstancesPage({
                           className="btn btn-xs btn-tinted"
                           onClick={() => onOpenStrategyDetail(inst.instance_id)}
                         >
-                          {t('实仓详情', 'Runtime')}
+                          {kp && kp.execution_mode === 'paper'
+                            ? t('模拟详情', 'Paper Detail')
+                            : t('实仓详情', 'Runtime')}
                         </button>
                         {kp && kp.execution_mode === 'paper' && kp.candidate && inst.symbols.length === 1 ? (
                           <button

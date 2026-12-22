@@ -182,7 +182,7 @@ export function groupStrategyRecords(
     ...unmatched.map((row) => ({
       ...row,
       strategy_ids: verified ? (row.strategy_ids ?? []) : ([] as string[]),
-      status: 'venue' as const,
+      status: row.margin_mode === 'paper' ? ('paper_sim' as const) : ('venue' as const),
     })),
   ].sort((a, b) => Number(b.notional_usd ?? 0) - Number(a.notional_usd ?? 0));
 
@@ -257,17 +257,10 @@ export function mergeLiveStateIntoRecordsSnapshot(
         ownerByKey.set(positionIdentityKey(row), row.strategy_ids);
       }
     }
-    const liveKeys = new Set(livePositions.map((row) => positionIdentityKey(row)));
-    const preservedKlineRows = snapPositions.filter(
-      (row) => row.uid?.startsWith('kline-') && !liveKeys.has(positionIdentityKey(row))
-    );
-    nextPositions = [
-      ...livePositions.map((row) => {
-        const preserved = row.strategy_ids?.length ? row.strategy_ids : ownerByKey.get(positionIdentityKey(row));
-        return preserved?.length ? { ...row, strategy_ids: preserved } : row;
-      }),
-      ...preservedKlineRows,
-    ];
+    nextPositions = livePositions.map((row) => {
+      const preserved = row.strategy_ids?.length ? row.strategy_ids : ownerByKey.get(positionIdentityKey(row));
+      return preserved?.length ? { ...row, strategy_ids: preserved } : row;
+    });
   }
 
   const nextHedges =

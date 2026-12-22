@@ -168,6 +168,7 @@ export default function StrategyDetailPage({
   });
   const { usesSpot, usesPerp } = scope;
   const klineProfile = liveItem.kline_profile ?? runtimeSnap?.instance?.kline_profile ?? null;
+  const isPaperMode = klineProfile?.execution_mode === 'paper' || liveItem.stage === 'shadow_paper';
   const statusInfo = resolveStrategyStatusPresentation(liveItem, state ?? undefined, isEn);
 
   const handleResetKlineBreaker = async () => {
@@ -465,7 +466,9 @@ export default function StrategyDetailPage({
     usesPerp && usesSpot
       ? `${t('持仓与现货', 'Positions & Spot')} (${openPerps.length + visibleSpotBalances.length})`
       : usesPerp
-        ? `${t('当前持仓', 'Open Positions')} (${openPerps.length})`
+        ? isPaperMode
+          ? `${t('虚拟持仓', 'Virtual Positions')} (${openPerps.length})`
+          : `${t('当前持仓', 'Open Positions')} (${openPerps.length})`
         : `${t('现货库存', 'Spot Inventory')} (${visibleSpotBalances.length})`;
 
   const tabs = [
@@ -560,7 +563,9 @@ export default function StrategyDetailPage({
               disabled={busy}
               onClick={() => handleClosePositions({ also_stop_strategy: true })}
             >
-              {t('平仓并停止策略', 'Close & Stop Strategy')}
+              {isPaperMode
+                ? t('虚拟平仓并停止', 'Close Virtual & Stop')
+                : t('平仓并停止策略', 'Close & Stop Strategy')}
             </button>
           ) : null}
           {usesPerp ? (
@@ -570,7 +575,9 @@ export default function StrategyDetailPage({
               disabled={busy}
               onClick={() => handleClosePositions({ also_stop_strategy: false })}
             >
-              {t('平掉该策略实仓', 'Close Strategy Perps')}
+              {isPaperMode
+                ? t('虚拟平仓', 'Close Virtual')
+                : t('平掉该策略实仓', 'Close Strategy Perps')}
             </button>
           ) : null}
           {usesSpot ? (
@@ -585,6 +592,15 @@ export default function StrategyDetailPage({
           ) : null}
         </div>
       </div>
+
+      {isPaperMode ? (
+        <div className="alert-banner tone-warn" role="status">
+          {t(
+            '模拟试跑模式：本页仅展示基于实时行情的本地虚拟成交与虚拟持仓，不会向交易所发送任何真实订单或占用实盘保证金。如需实盘交易请点击「晋升部署至实盘」。',
+            'Paper trial mode: this page shows local simulated fills and virtual positions driven by live market data. No real exchange orders are placed. Click "Deploy to Live" to trade real capital.'
+          )}
+        </div>
+      ) : null}
 
       <StrategyStatusHint status={statusInfo} detail />
 
@@ -663,6 +679,7 @@ export default function StrategyDetailPage({
               source={ledgerPosition}
               loaded={!!ledger}
               busy={busy}
+              isPaperMode={isPaperMode}
               onClose={handleClosePositions}
             />
             <StrategySpotInventory
@@ -677,6 +694,7 @@ export default function StrategyDetailPage({
             source={ledgerPosition}
             loaded={!!ledger}
             busy={busy}
+            isPaperMode={isPaperMode}
             onClose={handleClosePositions}
           />
         ) : (
@@ -984,11 +1002,12 @@ export default function StrategyDetailPage({
 }
 
 /** 账本跳转后将同一账户、合约和方向的实仓置顶，明确实际平仓指令的范围。 */
-function StrategyPerps({ positions, source, loaded, busy, onClose }: {
+function StrategyPerps({ positions, source, loaded, busy, isPaperMode, onClose }: {
   positions: DeskPublicPosition[];
   source?: DeskPublicPosition;
   loaded: boolean;
   busy: boolean;
+  isPaperMode?: boolean;
   onClose: (scope: Pick<DeskPublicPosition, 'exchange' | 'symbol'>) => void;
 }) {
   const { t } = useI18n();
@@ -997,7 +1016,11 @@ function StrategyPerps({ positions, source, loaded, busy, onClose }: {
   return (
     <div className="panel">
       <div className="panel-header">
-        <h3 className="panel-title">{t('当前策略永续实仓', 'Strategy Perpetual Positions')}</h3>
+        <h3 className="panel-title">
+          {isPaperMode
+            ? t('当前策略虚拟模拟持仓（非交易所实仓）', 'Strategy Virtual Paper Positions (Not Real Venue Positions)')
+            : t('当前策略永续实仓', 'Strategy Perpetual Positions')}
+        </h3>
         {source && loaded && !match && (
           <span className="tag tag-warning">
             {t('当前策略范围内未找到原仓位', 'Original position not found in scope')} · {source.account_id} · {source.symbol} {source.direction}
@@ -1043,7 +1066,7 @@ function StrategyPerps({ positions, source, loaded, busy, onClose }: {
                         onClose({ exchange: p.exchange, symbol: p.symbol })
                       }
                     >
-                      {t('平仓', 'Close')}
+                      {isPaperMode ? t('虚拟平仓', 'Close Virtual') : t('平仓', 'Close')}
                     </button>
                   </td>
                 </tr>
@@ -1051,7 +1074,9 @@ function StrategyPerps({ positions, source, loaded, busy, onClose }: {
             ) : (
               <tr>
                 <td colSpan={3} className="muted">
-                  {t('当前无关联永续实仓', 'No open perpetual positions')}
+                  {isPaperMode
+                    ? t('当前无虚拟模拟持仓', 'No open virtual paper positions')
+                    : t('当前无关联永续实仓', 'No open perpetual positions')}
                 </td>
               </tr>
             )}
