@@ -19,6 +19,7 @@ import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
 import {
   fmtKlineTf,
+  KlinePromoteLiveModal,
   KlineTrialEditModal,
 } from '../../components/modals/KlineTrialEditModal';
 import { StrategyTotals } from '../../components/StrategyTotals';
@@ -57,6 +58,7 @@ export default function InstancesPage({
   const [query, setQuery] = useState('');
   const [syncingKline, setSyncingKline] = useState(false);
   const [editingKlineInst, setEditingKlineInst] = useState<StrategyInstance | null>(null);
+  const [promotingKlineInst, setPromotingKlineInst] = useState<StrategyInstance | null>(null);
 
   const hasKlineStrategies = useMemo(() => instances.some((i) => Boolean(i.kline_profile)), [instances]);
 
@@ -120,16 +122,48 @@ export default function InstancesPage({
     }
   };
 
+  const demoteKlineToPaper = async (inst: StrategyInstance) => {
+    const ok = await onRequestConfirm({
+      title: t(`确认降级 ${inst.name} 为模拟盘`, `Demote ${inst.name} to Paper`),
+      subject: {
+        label: t('策略实例', 'Strategy Instance'),
+        value: `${inst.name} (${inst.instance_id})`,
+      },
+      message: t(
+        '系统将先锁定只平不开，再委派 worker 执行 reduceOnly 平仓并确认空仓后撤回实盘租约。历史真实已实现盈亏会完整保留。',
+        'System will freeze new entries, unwind open positions via reduceOnly, verify flat, and revoke the live lease while preserving realized PnL.',
+      ),
+      confirmLabel: t('确认平仓并降级', 'Unwind & Demote'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await adminApiFetch(apiConfig, '/api/admin/kline-lab/demote-paper', {
+        method: 'POST',
+        body: JSON.stringify({
+          instance_id: inst.instance_id,
+          unwind_open_positions: true,
+        }),
+      });
+      onToast(t(`已确认空仓并降级为模拟盘：${inst.name}`, `Demoted ${inst.name} to paper`));
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
   const promoteStage = async (inst: StrategyInstance, nextStage: InstanceLifecycleStage) => {
     const kp = inst.kline_profile;
     if (kp && kp.execution_mode === 'paper' && (nextStage === 'canary_live' || nextStage === 'production_live')) {
-      onToast(
-        t(
-          'K线研究初筛策略仅限研究与模拟试跑，禁止绕过 RawL2 多折验证与主 OMS 直接部署实盘',
-          'Kline screening strategies are restricted to paper trials and cannot bypass RawL2 validation'
-        ),
-        true
-      );
+      setPromotingKlineInst(inst);
+      return;
+    }
+    if (kp && kp.execution_mode === 'oms_live' && (nextStage === 'shadow_paper' || nextStage === 'backtest')) {
+      await demoteKlineToPaper(inst);
+      return;
+    }
+    if (kp && kp.execution_mode === 'oms_live' && nextStage === 'production_live') {
+      setPromotingKlineInst(inst);
       return;
     }
     if (nextStage === 'production_live' && inst.stage !== 'production_live') {
@@ -457,6 +491,26 @@ export default function InstancesPage({
                             ? t('模拟详情', 'Paper Detail')
                             : t('实仓详情', 'Runtime')}
                         </button>
+                        {kp && kp.execution_mode === 'paper' && !inst.symbols.length ? null : kp && kp.execution_mode === 'paper' && inst.symbols.length === 1 ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            onClick={() => setPromotingKlineInst(inst)}
+                          >
+                            {kp.promoted_live_instance_id
+                              ? t('管理实盘', 'Live Config')
+                              : t('升级实盘', 'Go Live')}
+                          </button>
+                        ) : null}
+                        {kp && kp.execution_mode === 'oms_live' && (inst.stage === 'canary_live' || inst.stage === 'production_live') ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-warning"
+                            onClick={() => void demoteKlineToPaper(inst)}
+                          >
+                            {t('降级模拟', 'To Paper')}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="btn btn-xs"
@@ -504,6 +558,18 @@ export default function InstancesPage({
         onDone={onRefresh}
         onClose={() => {
           setEditingKlineInst(null);
+        }}
+      />
+
+      <KlinePromoteLiveModal
+        sourceInstance={promotingKlineInst}
+        accounts={state?.accounts ?? []}
+        allInstances={instances}
+        apiConfig={apiConfig}
+        onToast={onToast}
+        onDone={onRefresh}
+        onClose={() => {
+          setPromotingKlineInst(null);
         }}
       />
     </section>

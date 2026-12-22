@@ -2824,4 +2824,148 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     expect(rollbackBadge.kind).toBe('rollback');
     expect(rollbackBadge.label).toBe('回滚');
   });
+
+  it('InstancesPage: 支持 K 线模拟行点击「升级实盘」提交 promote-live 与实盘行点击「降级模拟」提交 demote-paper', async () => {
+    const origFetch = globalThis.fetch;
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = String(input);
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ url, method: init?.method ?? 'GET', body });
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    try {
+      const mixedState = {
+        accounts: [
+          {
+            account_id: 'binance-main',
+            label: 'Binance 实盘主账户',
+            exchange: 'binance',
+            environment: 'mainnet',
+            enabled: true,
+            withdraw_permission_warning: false,
+          },
+        ],
+        instances: [
+          {
+            instance_id: 'BTC_4h_sig1_138',
+            name: 'BTC 4h | 信号一 [模拟试跑]',
+            archetype: 'quant_bb_fade',
+            stage: 'shadow_paper',
+            enabled: true,
+            allocated_capital_usd: '100',
+            order_notional_usd: '100',
+            symbols: ['BTC/USDT'],
+            account_ids: [],
+            realized_pnl_usd: '0',
+            trades_count: 0,
+            pause_new_orders: false,
+            kline_profile: {
+              family: 'sig1_osc_ladder',
+              family_label_zh: '信号一：主力震荡铺单',
+              family_label_en: 'Signal 1',
+              timeframe: '4h',
+              venue: 'binance',
+              execution_mode: 'paper',
+              gate_tier: 'passed_6_gates',
+              param_summary_zh: 'BB(20,2.0)',
+              latest_indicator_summary: 'ADX=13.3',
+              equity_usd: '100',
+              net_pnl_usd: '0',
+              fees_paid_usd: '0',
+              funding_net_usd: '0',
+              current_drawdown_pct: '0',
+              max_drawdown_circuit_breaker_pct: '15',
+              circuit_broken: false,
+              ambiguous_quarantined: false,
+              ledger_trades_count: 0,
+              open_positions_count: 0,
+            },
+          },
+          {
+            instance_id: 'oms-kline-ETH_1h_st_half_193',
+            name: 'ETH 1h | Supertrend [实盘]',
+            archetype: 'quant_mtf_trend_trailing',
+            stage: 'canary_live',
+            enabled: true,
+            allocated_capital_usd: '100',
+            order_notional_usd: '50',
+            symbols: ['ETH/USDT'],
+            account_ids: ['binance-main'],
+            realized_pnl_usd: '1.25',
+            trades_count: 2,
+            pause_new_orders: false,
+            kline_profile: {
+              family: 'supertrend_atr_half',
+              family_label_zh: 'Supertrend+ATR 半仓(0.5x)',
+              family_label_en: 'Supertrend Half',
+              timeframe: '1h',
+              venue: 'binance',
+              execution_mode: 'oms_live',
+              gate_tier: 'passed_6_gates',
+              source_paper_strategy_id: 'ETH_1h_st_half_193',
+              param_summary_zh: 'ST(14,2.0)',
+              latest_indicator_summary: 'ST=多',
+              equity_usd: '101.25',
+              net_pnl_usd: '1.25',
+              fees_paid_usd: '0',
+              funding_net_usd: '0',
+              current_drawdown_pct: '0',
+              max_drawdown_circuit_breaker_pct: '15',
+              circuit_broken: false,
+              ambiguous_quarantined: false,
+              ledger_trades_count: 2,
+              open_positions_count: 0,
+            },
+          },
+        ],
+        live_strategies: [],
+        pool_conflicts: [],
+      } as unknown as DashboardStatePayload;
+
+      const { unmount } = render(
+        <I18nProvider>
+          <InstancesPage
+            state={mixedState}
+            apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: 'tok' }}
+            onToast={() => {}}
+            onRefresh={() => {}}
+            onRequestConfirm={async () => true}
+            onOpenCreateInstance={() => {}}
+            onOpenEditInstance={() => {}}
+            onOpenStrategyDetail={() => {}}
+          />
+        </I18nProvider>,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: '升级实盘' }));
+      fireEvent.click(await screen.findByRole('button', { name: '确认升级实盘' }));
+      await waitFor(() => {
+        const req = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/promote-live'));
+        expect(req).toBeDefined();
+        expect(req?.body).toMatchObject({
+          source_strategy_id: 'BTC_4h_sig1_138',
+          account_id: 'binance-main',
+          stage: 'canary_live',
+        });
+      });
+
+      fireEvent.click(screen.getByRole('button', { name: '降级模拟' }));
+      await waitFor(() => {
+        const req = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/demote-paper'));
+        expect(req).toBeDefined();
+        expect(req?.body).toMatchObject({
+          instance_id: 'oms-kline-ETH_1h_st_half_193',
+          unwind_open_positions: true,
+        });
+      });
+      unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });

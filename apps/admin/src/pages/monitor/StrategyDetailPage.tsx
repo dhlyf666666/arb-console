@@ -30,6 +30,7 @@ import type { ConfirmDialogState } from '../../components/ConfirmDialog';
 import {
   fmtKlineTf,
   KlinePineScriptModal,
+  KlinePromoteLiveModal,
 } from '../../components/modals/KlineTrialEditModal';
 import { sameLedgerPosition } from './LedgerPositions';
 import type {
@@ -117,6 +118,7 @@ export default function StrategyDetailPage({
   const [runtimeSnap, setRuntimeSnap] = useState<StrategyRuntimeDetailResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [pineOpen, setPineOpen] = useState(false);
+  const [promoteOpen, setPromoteOpen] = useState(false);
 
   const loadRuntime = useCallback(async () => {
     try {
@@ -499,6 +501,48 @@ export default function StrategyDetailPage({
           <button type="button" className="btn btn-xs" onClick={() => onOpenGuide(archKey)}>
             {t('策略说明', 'Strategy Guide')}
           </button>
+          {klineProfile && klineProfile.execution_mode === 'paper' && (runtimeSnap?.instance?.symbols?.length ?? 0) === 1 ? (
+            <button type="button" className="btn btn-xs btn-primary" onClick={() => setPromoteOpen(true)}>
+              {t('升级为实盘', 'Promote to Live')}
+            </button>
+          ) : null}
+          {klineProfile && klineProfile.execution_mode === 'oms_live' && (liveItem.stage === 'canary_live' || liveItem.stage === 'production_live') ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-warning"
+              disabled={busy}
+              onClick={() => {
+                void (async () => {
+                  const ok = await onRequestConfirm({
+                    title: t('确认降级为模拟盘', 'Demote to Paper'),
+                    message: t(
+                      '系统将先锁定只平不开，再执行 reduceOnly 平仓并确认空仓后撤回实盘租约。',
+                      'System will pause new entries, unwind via reduceOnly, verify flat, and revoke the live lease.',
+                    ),
+                    confirmLabel: t('确认平仓并降级', 'Unwind & Demote'),
+                    danger: true,
+                  });
+                  if (!ok) return;
+                  setBusy(true);
+                  try {
+                    await adminApiFetch(apiConfig, '/api/admin/kline-lab/demote-paper', {
+                      method: 'POST',
+                      body: JSON.stringify({ instance_id: instanceId, unwind_open_positions: true }),
+                    });
+                    onToast(t('已确认空仓并降级为模拟盘', 'Demoted to paper'));
+                    onRefresh();
+                    await loadRuntime();
+                  } catch (err) {
+                    onToast(err instanceof Error ? err.message : String(err), true);
+                  } finally {
+                    setBusy(false);
+                  }
+                })();
+              }}
+            >
+              {t('降级为模拟盘', 'Demote to Paper')}
+            </button>
+          ) : null}
           {klineProfile ? (
             <button type="button" className="btn btn-xs btn-tinted" onClick={() => setPineOpen(true)}>
               Pine Script
@@ -970,6 +1014,20 @@ export default function StrategyDetailPage({
           apiConfig={apiConfig}
           onToast={onToast}
           onClose={() => setPineOpen(false)}
+        />
+      ) : null}
+      {promoteOpen ? (
+        <KlinePromoteLiveModal
+          sourceInstance={runtimeSnap?.instance ?? null}
+          accounts={state?.accounts ?? []}
+          allInstances={state?.instances ?? []}
+          apiConfig={apiConfig}
+          onToast={onToast}
+          onDone={() => {
+            onRefresh();
+            void loadRuntime();
+          }}
+          onClose={() => setPromoteOpen(false)}
         />
       ) : null}
     </section>

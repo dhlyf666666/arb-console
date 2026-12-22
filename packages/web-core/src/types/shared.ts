@@ -458,6 +458,8 @@ export interface KlineInstanceProfile {
   open_positions_count: number;
   open_position_summary_zh?: string | null;
   open_position_summary_en?: string | null;
+  source_paper_strategy_id?: string | null;
+  promoted_live_instance_id?: string | null;
   candidate?: Record<string, unknown> | null;
 }
 
