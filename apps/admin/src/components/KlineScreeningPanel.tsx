@@ -1,6 +1,6 @@
 /**
- * 36 家族 6 关历史回测筛选实验室面板（内嵌于「历史回测」页签，消除独立孤岛菜单）。
- * 支持一键加入「策略列表」模拟试跑或绑定账户直接部署实盘。
+ * 36 家族历史回测研究初筛实验室面板（内嵌于「历史回测」页签）。
+ * 仅限研究与加入「策略列表」模拟试跑，禁止绕过 T0/T3/T4 RawL2 验证门禁直接上实盘。
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -9,10 +9,8 @@ import { adminApiFetch, type ApiClientConfig } from '../api/httpClient';
 import type { ConfirmDialogState } from './ConfirmDialog';
 import {
   fmtKlineTf,
-  KlineLiveDeployModal,
   KlinePineScriptModal,
-  type KlineDeployTarget,
-} from './modals/KlineLiveDeployModal';
+} from './modals/KlineTrialEditModal';
 
 interface FamilyScreeningSummary {
   family: string;
@@ -182,13 +180,12 @@ const FUNNEL_LABELS_ZH = (familyCount: number) => [
   '第 3 关：OOS 回撤 ≤ 15% 且 全周期 ≤ 25%',
   '第 4 关：全周期 ≥ 12 笔 且 OOS ≥ 4 笔',
   '第 5 关：OOS 夏普比率 ≥ 0.5',
-  '第 6 关：OOS 单笔盈利占比 ≤ 60%（6 关全过）',
+  '第 6 关：OOS 单笔盈利占比 ≤ 60%（初筛全过）',
 ];
 
 export function KlineScreeningPanel({
   apiConfig,
   onToast,
-  onRequestConfirm,
   onRefresh,
   onNavigateInstances,
 }: {
@@ -217,7 +214,6 @@ export function KlineScreeningPanel({
     key: 'gates_passed',
     dir: 'desc',
   });
-  const [deployTarget, setDeployTarget] = useState<KlineDeployTarget | null>(null);
   const [pineStrategyId, setPineStrategyId] = useState<string | null>(null);
 
   const loadLatestReport = useCallback(async () => {
@@ -265,7 +261,7 @@ export function KlineScreeningPanel({
             config: {
               venue: labVenue,
               initial_capital_usd: '100',
-              taker_fee_bps: '4.5',
+              taker_fee_bps: '5.0',
               maker_fee_bps: '2.0',
               slippage_bps: '3.0',
               min_notional_usd: '10',
@@ -287,7 +283,7 @@ export function KlineScreeningPanel({
         setReport(res.report);
         onToast(
           t(
-            `筛选完成：${res.report.total_candidates} 组，6 关全过 ${res.report.funnel_counts[6] ?? 0} 组`,
+            `初筛完成：${res.report.total_candidates} 组，初筛全过 ${res.report.funnel_counts[6] ?? 0} 组`,
             `Screening done: ${res.report.total_candidates} candidates`
           )
         );
@@ -306,9 +302,9 @@ export function KlineScreeningPanel({
         body: JSON.stringify({
           candidate: item.candidate,
           gate_tier: item.passed_all_six
-            ? 'passed_6_gates'
+            ? 'preliminary_tier_a'
             : item.gates_passed >= 5
-              ? 'passed_5_gates'
+              ? 'preliminary_tier_b'
               : 'promoted',
         }),
       });
@@ -417,10 +413,10 @@ export function KlineScreeningPanel({
         <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
           <div>
             <h3 className="panel-title">
-              {t(`${familyCount} 家族 6 关回测筛选实验室（t 收盘算信号 · t+1 开盘成交）`, `${familyCount}-Family 6-Gate Screening Lab`)}
+              {t(`${familyCount} 家族研究初筛实验室（仅研究与模拟试跑 · t 收盘算信号 t+1 开盘成交）`, `${familyCount}-Family Prelim Research Lab`)}
             </h3>
             <div className="muted" style={{ fontSize: 12 }}>
-              {t('筛选结果可直接加入「策略列表」进行模拟试跑或绑定实盘账户自动交易。', 'Promote winners straight into Strategy List for paper trial or live trading.')}
+              {t('初筛结果仅限加入「策略列表」模拟试跑；实盘准入须经受控 RawL2 多折验证模型与主 OMS 风控预扣。', 'Preliminary screening results are for research and paper trial only.')}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -444,7 +440,7 @@ export function KlineScreeningPanel({
             />
             <span className="muted">{t('天', 'days')}</span>
             <button type="button" className="btn btn-primary" onClick={() => void handleRunScreening()} disabled={runningLab}>
-              {runningLab ? t('回测筛选计算中...', 'Screening...') : t(`运行 ${familyCount} 家族 6 关回测`, `Run ${familyCount}-Family Screening`)}
+              {runningLab ? t('初筛计算中...', 'Screening...') : t(`运行 ${familyCount} 家族研究初筛`, `Run ${familyCount}-Family Prelim Screening`)}
             </button>
           </div>
         </div>
@@ -484,7 +480,7 @@ export function KlineScreeningPanel({
                     <SortableTh label={t('轮次', 'Round')} sortKey="round" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
                     <SortableTh label={t('测试组数', 'Tested')} sortKey="tested_count" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
                     <SortableTh label={t('过前 4 关', 'First 4')} sortKey="passed_first_four" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
-                    <SortableTh label={t('6 关全过', 'All 6')} sortKey="passed_all_six" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                    <SortableTh label={t('初筛全过', 'All Passed')} sortKey="passed_all_six" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
                     <SortableTh label={t('IS 收益中位数', 'IS Median')} sortKey="median_is_return_pct" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
                     <SortableTh label={t('OOS 收益中位数', 'OOS Median')} sortKey="median_oos_return_pct" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
                   </tr>
@@ -507,7 +503,7 @@ export function KlineScreeningPanel({
           </div>
         ) : (
           <div className="panel-body muted">
-            {t(`尚未生成回测筛选报告，点击右上角「运行 ${familyCount} 家族 6 关回测」开始扫描。`, 'Click Run to execute screening.')}
+            {t(`尚未生成初筛报告，点击右上角「运行 ${familyCount} 家族研究初筛」开始扫描（初筛结果仅限模拟试跑，实盘准入须经 RawL2 多折验证）。`, 'Click Run to execute preliminary screening.')}
           </div>
         )}
       </div>
@@ -524,7 +520,7 @@ export function KlineScreeningPanel({
               </select>
               <select value={labScope} onChange={(e) => setLabScope(e.target.value as 'all' | 'p6' | 'p5' | 'p4')}>
                 <option value="all">{t(`全部 (${report.total_candidates} 组)`, `All (${report.total_candidates})`)}</option>
-                <option value="p6">{t('仅 6 关全过', 'Passed All 6')}</option>
+                <option value="p6">{t('仅初筛全过', 'Passed All')}</option>
                 <option value="p5">{t('过 5 关及以上', 'Passed >= 5')}</option>
                 <option value="p4">{t('过前 4 关及以上', 'Passed >= 4')}</option>
               </select>
@@ -564,7 +560,7 @@ export function KlineScreeningPanel({
                   <SortableTh label={t('单笔占比', 'Max Win%')} sortKey="win_share" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
                   <SortableTh label={`OOS ${t('回撤', 'DD%')}`} sortKey="oos_dd" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
                   <SortableTh label={t('笔数', 'Trades')} sortKey="full_trades" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
-                  <SortableTh label={t('6 关状态', '6 Gates')} sortKey="gates_passed" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                  <SortableTh label={t('初筛门禁', 'Gates')} sortKey="gates_passed" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
                   <th>{t('操作', 'Actions')}</th>
                 </tr>
               </thead>
@@ -597,25 +593,6 @@ export function KlineScreeningPanel({
                         <button type="button" className="btn" onClick={() => void handlePromote(r)}>
                           + 试跑
                         </button>
-                        {r.symbols.length === 1 && (
-                          <button
-                            type="button"
-                            className="btn btn-primary"
-                            onClick={() =>
-                              setDeployTarget({
-                                strategy_id: r.strategy_id,
-                                title_zh: r.title_zh,
-                                family: r.family,
-                                symbols: r.symbols,
-                                timeframe: r.timeframe,
-                                param_summary_zh: r.param_summary_zh,
-                                candidate: r.candidate,
-                              })
-                            }
-                          >
-                            + 上实盘
-                          </button>
-                        )}
                       </div>
                     </td>
                   </tr>
@@ -635,15 +612,6 @@ export function KlineScreeningPanel({
           </div>
         </div>
       )}
-
-      <KlineLiveDeployModal
-        target={deployTarget}
-        apiConfig={apiConfig}
-        onToast={onToast}
-        onRequestConfirm={onRequestConfirm}
-        onDone={() => onRefresh?.()}
-        onClose={() => setDeployTarget(null)}
-      />
 
       <KlinePineScriptModal
         strategyId={pineStrategyId}

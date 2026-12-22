@@ -35,7 +35,7 @@ function hasReportMetrics(report?: BacktestReportView): report is BacktestReport
     && metrics.every(value => parseStrictFiniteNumber(value) !== null);
 }
 
-/** 保留用户填写的回测参数，仅展示最近一次成功校验的回测结果，并内嵌 36 家族 K 线 6 关筛选实验室。 */
+/** 保留用户填写的回测参数，仅展示最近一次成功校验的回测结果，并内嵌 36 家族 K 线研究初筛实验室。 */
 export default function BacktestPage({
   apiConfig,
   onToast,
@@ -52,7 +52,7 @@ export default function BacktestPage({
   const { isEn, t } = useI18n();
   const tabs = [
     ['tick', t('套利延迟回测', 'Tick & Latency Replay')],
-    ['kline', t('K线 36 家族 6 关筛选', '36-Family Kline 6-Gate Lab')],
+    ['kline', t('K线 36 家族研究初筛', '36-Family Kline Prelim Lab')],
   ] as const;
   const [tab, setTab] = usePageTab(tabs);
   const [archetype, setArchetype] = useState<StrategyArchetype>('lead_lag_maker_basis_mr');

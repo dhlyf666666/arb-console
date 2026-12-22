@@ -118,8 +118,8 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
       {
         view: 'adm-backtest',
         groupId: 'sgrp-strategies',
-        zh: ['历史回测', '套利延迟回放与 K 线 36 家族 6 关策略筛选实验室。'],
-        en: ['Backtests', 'Arbitrage tick replay and 36-family Kline 6-gate screening lab.'],
+        zh: ['历史回测', '套利延迟回放与 K 线 36 家族研究初筛实验室（仅模拟试跑）。'],
+        en: ['Backtests', 'Arbitrage tick replay and 36-family Kline preliminary paper screening lab.'],
         terms: '模拟收益 历史收益 手续费率 backtest',
         tabs: {
           tick: {
@@ -128,9 +128,9 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
             terms: '模拟收益 历史收益 手续费率 Parquet Tick backtest',
           },
           kline: {
-            zh: 'K线 36 家族 6 关筛选',
-            en: '36-Family Kline 6-Gate Lab',
-            terms: 'K线信号策略 指标策略 趋势策略 实盘信号 上实盘 回测筛选 6关 模拟试跑 36家族 24组 Supertrend 信号一 海龟 一目均衡表 VWAP KAMA 多周期共振 TradingView Pine kline signal live',
+            zh: 'K线 36 家族研究初筛',
+            en: '36-Family Kline Prelim Lab',
+            terms: 'K线信号策略 指标策略 趋势策略 研究初筛 回测初筛 模拟试跑 36家族 24组 Supertrend 信号一 海龟 一目均衡表 VWAP KAMA 多周期共振 TradingView Pine kline signal paper screening',
           },
         },
       },

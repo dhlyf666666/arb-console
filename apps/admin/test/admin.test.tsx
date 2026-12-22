@@ -2473,42 +2473,22 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             summary: null,
             trials: [],
             live_summary: {
-              total_strategies: 1,
-              active_count: 1,
+              total_strategies: 0,
+              active_count: 0,
               open_positions_count: 0,
               circuit_broken_count: 0,
               quarantined_count: 0,
-              total_initial_usd: '200',
-              total_equity_usd: '200',
+              total_initial_usd: '0',
+              total_equity_usd: '0',
               total_net_pnl_usd: '0',
               total_fees_usd: '0',
               total_funding_net_usd: '0',
             },
             live_ledgers: [],
-            eligible_accounts: [
-              {
-                account_id: 'bn-live-1',
-                label: 'Binance Live Main',
-                exchange: 'binance',
-                environment: 'mainnet',
-                enabled: true,
-                has_credentials: true,
-                withdraw_permission_warning: false,
-                perp_taker_bps: '4.5',
-                eligible: true,
-                ineligible_reason: null,
-              },
-            ],
             latest_report: null,
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
-      }
-      if (url.endsWith('/api/admin/kline-lab/live/deploy')) {
-        return new Response(JSON.stringify({ ok: true }), {
-          status: 200,
-          headers: { 'Content-Type': 'application/json' },
-        });
       }
       if (url.endsWith('/api/admin/kline-lab/run-screening')) {
         return new Response(JSON.stringify({ ok: true, report: mockReport }), {
@@ -2540,8 +2520,8 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         </I18nProvider>
       );
 
-      fireEvent.click(screen.getByRole('tab', { name: /K线 36 家族 6 关筛选/ }));
-      fireEvent.click(screen.getByRole('button', { name: /运行 36 家族 6 关回测/ }));
+      fireEvent.click(screen.getByRole('tab', { name: /K线 36 家族研究初筛/ }));
+      fireEvent.click(screen.getByRole('button', { name: /运行 36 家族研究初筛/ }));
 
       await waitFor(() => {
         const req = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/run-screening'));
@@ -2553,7 +2533,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
           config: {
             venue: 'binance',
             initial_capital_usd: '100',
-            taker_fee_bps: '4.5',
+            taker_fee_bps: '5.0',
             maker_fee_bps: '2.0',
             slippage_bps: '3.0',
             min_notional_usd: '10',
@@ -2589,7 +2569,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         ]) {
           expect(famSelect!.textContent).toContain(label);
         }
-        // 默认按「6 关全过 ↓」排序：信号一(5) -> Donchian(2) -> EMA(0)
+        // 默认按「初筛全过 ↓」排序：信号一(5) -> Donchian(2) -> EMA(0)
         const familyRows = Array.from(container.querySelectorAll('table')[0].querySelectorAll('tbody tr'));
         expect(familyRows.map((tr) => tr.querySelector('td')?.textContent)).toEqual([
           '信号一：主力震荡铺单',
@@ -2616,20 +2596,14 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       });
       fireEvent.click(screen.getByRole('button', { name: '关闭' }));
 
-      // 点击排行榜「+ 上实盘」弹窗部署并校验 /api/admin/kline-lab/live/deploy 请求载荷
-      fireEvent.click(screen.getByRole('button', { name: '+ 上实盘' }));
-      const accSelect = await screen.findByLabelText('实盘账户');
-      fireEvent.change(accSelect, { target: { value: 'bn-live-1' } });
-      fireEvent.change(screen.getByLabelText(/分配实盘本金/), { target: { value: '200' } });
-      fireEvent.click(screen.getByRole('button', { name: '确认部署到实盘' }));
+      // 初筛排行榜严禁出现绕过 T0 的「+ 上实盘」旁路按钮，仅允许加入模拟试跑
+      expect(screen.queryByRole('button', { name: '+ 上实盘' })).toBeNull();
+      fireEvent.click(screen.getByRole('button', { name: '+ 试跑' }));
       await waitFor(() => {
-        const deployReq = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/live/deploy'));
-        expect(deployReq).toBeDefined();
-        expect(deployReq?.body).toMatchObject({
-          account_id: 'bn-live-1',
-          allocated_capital_usd: '200',
-          max_drawdown_circuit_breaker_pct: '15',
-          enabled: true,
+        const promoteReq = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/trials/promote'));
+        expect(promoteReq).toBeDefined();
+        expect(promoteReq?.body).toMatchObject({
+          candidate: { strategy_id: 'ETH_4h_sig1_142' },
         });
       });
       expect(toasts.some((item) => item.isError)).toBe(false);

@@ -20,9 +20,8 @@ import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
 import {
   fmtKlineTf,
-  KlineLiveDeployModal,
-  type KlineDeployTarget,
-} from '../../components/modals/KlineLiveDeployModal';
+  KlineTrialEditModal,
+} from '../../components/modals/KlineTrialEditModal';
 import { StrategyTotals } from '../../components/StrategyTotals';
 import type {
   DashboardStatePayload,
@@ -58,10 +57,6 @@ export default function InstancesPage({
   const [modeFilter, setModeFilter] = useState<'all' | 'live' | 'paper'>('all');
   const [query, setQuery] = useState('');
   const [syncingKline, setSyncingKline] = useState(false);
-  const [klineDeployTarget, setKlineDeployTarget] = useState<{
-    target: KlineDeployTarget;
-    stage: InstanceLifecycleStage;
-  } | null>(null);
   const [editingKlineInst, setEditingKlineInst] = useState<StrategyInstance | null>(null);
 
   const hasKlineStrategies = useMemo(() => instances.some((i) => Boolean(i.kline_profile)), [instances]);
@@ -129,22 +124,13 @@ export default function InstancesPage({
   const promoteStage = async (inst: StrategyInstance, nextStage: InstanceLifecycleStage) => {
     const kp = inst.kline_profile;
     if (kp && kp.execution_mode === 'paper' && (nextStage === 'canary_live' || nextStage === 'production_live')) {
-      if (!kp.candidate) {
-        onToast(t('该 K 线模拟策略缺少候选参数快照，请前往历史回测重新部署', 'Missing candidate snapshot'), true);
-        return;
-      }
-      setKlineDeployTarget({
-        stage: nextStage,
-        target: {
-          strategy_id: inst.instance_id,
-          title_zh: inst.name,
-          family: kp.family,
-          symbols: inst.symbols,
-          timeframe: kp.timeframe,
-          param_summary_zh: kp.param_summary_zh,
-          candidate: kp.candidate,
-        },
-      });
+      onToast(
+        t(
+          'K线研究初筛策略仅限研究与模拟试跑，禁止绕过 RawL2 多折验证与主 OMS 直接部署实盘',
+          'Kline screening strategies are restricted to paper trials and cannot bypass RawL2 validation'
+        ),
+        true
+      );
       return;
     }
     if (nextStage === 'production_live' && inst.stage !== 'production_live') {
@@ -441,28 +427,6 @@ export default function InstancesPage({
                             ? t('模拟详情', 'Paper Detail')
                             : t('实仓详情', 'Runtime')}
                         </button>
-                        {kp && kp.execution_mode === 'paper' && kp.candidate && inst.symbols.length === 1 ? (
-                          <button
-                            type="button"
-                            className="btn btn-xs btn-primary"
-                            onClick={() =>
-                              setKlineDeployTarget({
-                                stage: 'canary_live',
-                                target: {
-                                  strategy_id: inst.instance_id,
-                                  title_zh: inst.name,
-                                  family: kp.family,
-                                  symbols: inst.symbols,
-                                  timeframe: kp.timeframe,
-                                  param_summary_zh: kp.param_summary_zh,
-                                  candidate: kp.candidate!,
-                                },
-                              })
-                            }
-                          >
-                            {t('+ 上实盘', 'Deploy Live')}
-                          </button>
-                        ) : null}
                         <button
                           type="button"
                           className="btn btn-xs"
@@ -503,16 +467,12 @@ export default function InstancesPage({
         </div>
       </div>
 
-      <KlineLiveDeployModal
-        target={klineDeployTarget?.target ?? null}
-        editingInstance={klineDeployTarget ? null : editingKlineInst}
-        initialStage={klineDeployTarget?.stage}
+      <KlineTrialEditModal
+        editingInstance={editingKlineInst}
         apiConfig={apiConfig}
         onToast={onToast}
-        onRequestConfirm={onRequestConfirm}
         onDone={onRefresh}
         onClose={() => {
-          setKlineDeployTarget(null);
           setEditingKlineInst(null);
         }}
       />

@@ -29,10 +29,8 @@ import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
 import {
   fmtKlineTf,
-  KlineLiveDeployModal,
   KlinePineScriptModal,
-  type KlineDeployTarget,
-} from '../../components/modals/KlineLiveDeployModal';
+} from '../../components/modals/KlineTrialEditModal';
 import { sameLedgerPosition } from './LedgerPositions';
 import type {
   DashboardStatePayload,
@@ -119,7 +117,6 @@ export default function StrategyDetailPage({
   const [runtimeSnap, setRuntimeSnap] = useState<StrategyRuntimeDetailResponse | null>(null);
   const [busy, setBusy] = useState(false);
   const [pineOpen, setPineOpen] = useState(false);
-  const [klineDeployTarget, setKlineDeployTarget] = useState<KlineDeployTarget | null>(null);
 
   const loadRuntime = useCallback(async () => {
     try {
@@ -507,25 +504,6 @@ export default function StrategyDetailPage({
               Pine Script
             </button>
           ) : null}
-          {klineProfile && klineProfile.execution_mode === 'paper' && klineProfile.candidate && (liveItem.symbols?.length ?? 0) === 1 ? (
-            <button
-              type="button"
-              className="btn btn-xs btn-primary"
-              onClick={() =>
-                setKlineDeployTarget({
-                  strategy_id: instanceId,
-                  title_zh: liveItem.name,
-                  family: klineProfile.family,
-                  symbols: liveItem.symbols ?? [],
-                  timeframe: klineProfile.timeframe,
-                  param_summary_zh: klineProfile.param_summary_zh,
-                  candidate: klineProfile.candidate!,
-                })
-              }
-            >
-              {t('晋升部署至实盘', 'Deploy to Live')}
-            </button>
-          ) : null}
           {klineProfile && (klineProfile.circuit_broken || klineProfile.ambiguous_quarantined) ? (
             <button
               type="button"
@@ -596,8 +574,8 @@ export default function StrategyDetailPage({
       {isPaperMode ? (
         <div className="alert-banner tone-warn" role="status">
           {t(
-            '模拟试跑模式：本页仅展示基于实时行情的本地虚拟成交与虚拟持仓，不会向交易所发送任何真实订单或占用实盘保证金。如需实盘交易请点击「晋升部署至实盘」。',
-            'Paper trial mode: this page shows local simulated fills and virtual positions driven by live market data. No real exchange orders are placed. Click "Deploy to Live" to trade real capital.'
+            '模拟试跑模式：本页仅展示基于实时行情的本地虚拟成交与虚拟持仓，不会向交易所发送任何真实订单。实盘交易须通过受控 RawL2 多折验证模型并经主 OMS 实例准入执行。',
+            'Paper trial mode: this page shows local simulated fills and virtual positions driven by live market data. No real exchange orders are placed. Live trading requires RawL2 multi-fold validation via main OMS instances.'
           )}
         </div>
       ) : null}
@@ -977,25 +955,12 @@ export default function StrategyDetailPage({
       ) : null}
 
       {klineProfile ? (
-        <>
-          <KlinePineScriptModal
-            strategyId={pineOpen ? instanceId : null}
-            apiConfig={apiConfig}
-            onToast={onToast}
-            onClose={() => setPineOpen(false)}
-          />
-          <KlineLiveDeployModal
-            target={klineDeployTarget}
-            apiConfig={apiConfig}
-            onToast={onToast}
-            onRequestConfirm={onRequestConfirm}
-            onDone={() => {
-              onRefresh();
-              void loadRuntime();
-            }}
-            onClose={() => setKlineDeployTarget(null)}
-          />
-        </>
+        <KlinePineScriptModal
+          strategyId={pineOpen ? instanceId : null}
+          apiConfig={apiConfig}
+          onToast={onToast}
+          onClose={() => setPineOpen(false)}
+        />
       ) : null}
     </section>
   );
