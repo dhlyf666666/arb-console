@@ -52,6 +52,29 @@ interface CandidateScreeningResult {
   candidate: Record<string, unknown>;
 }
 
+interface ScreeningAutoSchedule {
+  auto_enabled: boolean;
+  interval_secs: number;
+  running: boolean;
+  venue: string;
+  lookback_days: number;
+  last_run_at_ms?: number | null;
+  next_run_at_ms: number;
+  last_error?: string | null;
+}
+
+const OVERVIEW_POLL_IDLE_MS = 60_000;
+const OVERVIEW_POLL_RUNNING_MS = 10_000;
+
+function fmtScheduleTime(ms?: number | null, withDate = false): string {
+  if (!ms || !Number.isFinite(ms)) return '—';
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const hhmm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (!withDate) return hhmm;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${hhmm}`;
+}
+
 interface ScreeningLabReport {
   run_id: string;
   venue: string;
@@ -197,6 +220,7 @@ export function KlineScreeningPanel({
 }): React.ReactElement {
   const { t } = useI18n();
   const [report, setReport] = useState<ScreeningLabReport | null>(null);
+  const [autoSchedule, setAutoSchedule] = useState<ScreeningAutoSchedule | null>(null);
   const [runningLab, setRunningLab] = useState(false);
   const [labVenue, setLabVenue] = useState<'binance' | 'hyperliquid'>('binance');
   const [labDays, setLabDays] = useState('190');
@@ -207,30 +231,44 @@ export function KlineScreeningPanel({
   const [labSearch, setLabSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(200);
   const [familySort, setFamilySort] = useState<{ key: FamilySortKey; dir: SortDir }>({
-    key: 'passed_all_six',
+    key: 'median_oos_return_pct',
     dir: 'desc',
   });
   const [leaderSort, setLeaderSort] = useState<{ key: LeaderSortKey; dir: SortDir }>({
-    key: 'gates_passed',
+    key: 'oos_return_pct',
     dir: 'desc',
   });
   const [pineStrategyId, setPineStrategyId] = useState<string | null>(null);
 
-  const loadLatestReport = useCallback(async () => {
-    try {
-      const res = await adminApiFetch<{ latest_report?: ScreeningLabReport | null }>(
-        apiConfig,
-        '/api/admin/kline-lab/overview'
-      );
-      if (res.latest_report) setReport(res.latest_report);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err), true);
-    }
-  }, [apiConfig, onToast]);
+  const loadLatestReport = useCallback(
+    async (silent = false) => {
+      try {
+        const res = await adminApiFetch<{
+          latest_report?: ScreeningLabReport | null;
+          auto_schedule?: ScreeningAutoSchedule | null;
+        }>(apiConfig, '/api/admin/kline-lab/overview');
+        if (res.latest_report) setReport(res.latest_report);
+        if (res.auto_schedule) setAutoSchedule(res.auto_schedule);
+      } catch (err) {
+        if (!silent) {
+          onToast(err instanceof Error ? err.message : String(err), true);
+        }
+      }
+    },
+    [apiConfig, onToast]
+  );
 
   useEffect(() => {
-    void loadLatestReport();
+    void loadLatestReport(false);
   }, [loadLatestReport]);
+
+  useEffect(() => {
+    const intervalMs = autoSchedule?.running ? OVERVIEW_POLL_RUNNING_MS : OVERVIEW_POLL_IDLE_MS;
+    const timer = window.setInterval(() => {
+      void loadLatestReport(true);
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [autoSchedule?.running, loadLatestReport]);
 
   const toggleFamilySort = (key: FamilySortKey) => {
     setFamilySort((prev) => ({
@@ -250,7 +288,10 @@ export function KlineScreeningPanel({
     const days = Math.max(60, Math.min(365, Math.round(Number(labDays) || 190)));
     setRunningLab(true);
     try {
-      const res = await adminApiFetch<{ report?: ScreeningLabReport }>(
+      const res = await adminApiFetch<{
+        report?: ScreeningLabReport;
+        auto_schedule?: ScreeningAutoSchedule | null;
+      }>(
         apiConfig,
         '/api/admin/kline-lab/run-screening',
         {
@@ -279,6 +320,7 @@ export function KlineScreeningPanel({
           }),
         }
       );
+      if (res.auto_schedule) setAutoSchedule(res.auto_schedule);
       if (res.report) {
         setReport(res.report);
         onToast(
@@ -337,10 +379,10 @@ export function KlineScreeningPanel({
       }
       if (diff !== 0) return diff;
       return (
-        b.passed_all_six - a.passed_all_six ||
-        b.passed_first_four - a.passed_first_four ||
         Number(b.median_oos_return_pct) - Number(a.median_oos_return_pct) ||
         Number(b.median_is_return_pct) - Number(a.median_is_return_pct) ||
+        b.passed_all_six - a.passed_all_six ||
+        b.passed_first_four - a.passed_first_four ||
         a.round - b.round
       );
     });
@@ -394,16 +436,22 @@ export function KlineScreeningPanel({
       else if (leaderSort.key === 'gates_passed') diff = (a.gates_passed - b.gates_passed) * mult;
       if (diff !== 0) return diff;
       return (
+        Number(b.oos_return_pct) - Number(a.oos_return_pct) ||
+        Number(b.is_return_pct) - Number(a.is_return_pct) ||
         b.gates_passed - a.gates_passed ||
         Number(b.oos_sharpe) - Number(a.oos_sharpe) ||
-        Number(b.oos_return_pct) - Number(a.oos_return_pct)
+        a.strategy_id.localeCompare(b.strategy_id)
       );
     });
   }, [report, labFamily, labScope, labSymbol, labTf, labSearch, leaderSort]);
 
   const maxFunnel = report?.funnel_counts[0] || 1;
   const topWinners = useMemo(
-    () => (report?.leaderboard ?? []).filter((r) => r.passed_all_six && r.equity_curve.length > 1).slice(0, 4),
+    () =>
+      [...(report?.leaderboard ?? [])]
+        .filter((r) => r.passed_all_six && r.equity_curve.length > 1)
+        .sort((a, b) => Number(b.oos_return_pct) - Number(a.oos_return_pct))
+        .slice(0, 4),
     [report]
   );
 
@@ -417,6 +465,27 @@ export function KlineScreeningPanel({
             </h3>
             <div className="muted" style={{ fontSize: 12 }}>
               {t('初筛结果仅限加入「策略列表」模拟试跑；实盘准入须经受控 RawL2 多折验证模型与主 OMS 风控预扣。', 'Preliminary screening results are for research and paper trial only.')}
+            </div>
+            <div
+              aria-live="polite"
+              style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 6, fontSize: 12 }}
+            >
+              <span className={`tag ${runningLab || autoSchedule?.running ? 'tag-cyan' : 'tag-positive'}`}>
+                {runningLab || autoSchedule?.running
+                  ? t('自动重算中...', 'Auto-running...')
+                  : t('每小时整点自动重算', 'Hourly Auto-Run')}
+              </span>
+              <span className="muted mono">
+                {t(
+                  `上次更新 ${fmtScheduleTime(report?.created_at_ms ?? autoSchedule?.last_run_at_ms, true)} · 下次自动运行 ${fmtScheduleTime(autoSchedule?.next_run_at_ms)}`,
+                  `Last ${fmtScheduleTime(report?.created_at_ms ?? autoSchedule?.last_run_at_ms, true)} · Next ${fmtScheduleTime(autoSchedule?.next_run_at_ms)}`
+                )}
+              </span>
+              {autoSchedule?.last_error ? (
+                <span className="tag tag-warning">
+                  {t(`最近定时任务异常：${autoSchedule.last_error}`, `Last error: ${autoSchedule.last_error}`)}
+                </span>
+              ) : null}
             </div>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>

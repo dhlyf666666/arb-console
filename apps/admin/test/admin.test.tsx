@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ALL_STRATEGY_ARCHETYPES,
@@ -2456,7 +2456,81 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             },
           },
         },
+        {
+          strategy_id: 'SOL_1h_st_half_194',
+          title_zh: 'SOL 1h Supertrend 半仓',
+          family: 'supertrend_atr_half',
+          symbols: ['SOL/USDT'],
+          timeframe: '1h',
+          param_summary_zh: 'Supertrend(14,2.0) 半仓',
+          is_return_pct: '19.4',
+          oos_return_pct: '26.40',
+          oos_benchmark_return_pct: '4.1',
+          oos_sharpe: '1.40',
+          oos_max_drawdown_pct: '7.1',
+          full_max_drawdown_pct: '11.2',
+          full_trades: 22,
+          oos_trades: 8,
+          oos_max_single_win_share_pct: '32.0',
+          gate_results: [true, true, true, true, true, false],
+          gates_passed: 5,
+          passed_first_four: true,
+          passed_all_six: false,
+          total_fees_usd: '0.95',
+          funding_net_usd: '0.12',
+          equity_curve: [],
+          candidate: {
+            strategy_id: 'SOL_1h_st_half_194',
+            title_zh: 'SOL 1h Supertrend 半仓',
+            family: 'supertrend_atr_half',
+            symbols: ['SOL/USDT'],
+            timeframe: '1h',
+            params: { kind: 'supertrend_atr', atr_period: 14, multiplier: 2.0 },
+          },
+        },
+        {
+          strategy_id: 'BTC_1h_ema_3',
+          title_zh: 'BTC 1h EMA 趋势',
+          family: 'ema_trend',
+          symbols: ['BTC/USDT'],
+          timeframe: '1h',
+          param_summary_zh: 'EMA(50,200)',
+          is_return_pct: '2.1',
+          oos_return_pct: '-4.15',
+          oos_benchmark_return_pct: '4.1',
+          oos_sharpe: '-0.30',
+          oos_max_drawdown_pct: '12.4',
+          full_max_drawdown_pct: '16.5',
+          full_trades: 18,
+          oos_trades: 6,
+          oos_max_single_win_share_pct: null,
+          gate_results: [true, false, true, true, false, false],
+          gates_passed: 3,
+          passed_first_four: false,
+          passed_all_six: false,
+          total_fees_usd: '0.80',
+          funding_net_usd: '-0.10',
+          equity_curve: [],
+          candidate: {
+            strategy_id: 'BTC_1h_ema_3',
+            title_zh: 'BTC 1h EMA 趋势',
+            family: 'ema_trend',
+            symbols: ['BTC/USDT'],
+            timeframe: '1h',
+            params: { kind: 'ema_trend', fast: 50, slow: 200, sl_atr: '3.0' },
+          },
+        },
       ],
+    };
+    const mockSchedule = {
+      auto_enabled: true,
+      interval_secs: 3600,
+      running: false,
+      venue: 'binance',
+      lookback_days: 190,
+      last_run_at_ms: 1797933625000,
+      next_run_at_ms: 1797937225000,
+      last_error: null,
     };
 
     const origFetch = globalThis.fetch;
@@ -2486,12 +2560,13 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             },
             live_ledgers: [],
             latest_report: null,
+            auto_schedule: mockSchedule,
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
       }
       if (url.endsWith('/api/admin/kline-lab/run-screening')) {
-        return new Response(JSON.stringify({ ok: true, report: mockReport }), {
+        return new Response(JSON.stringify({ ok: true, report: mockReport, auto_schedule: mockSchedule }), {
           status: 200,
           headers: { 'Content-Type': 'application/json' },
         });
@@ -2569,12 +2644,25 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         ]) {
           expect(famSelect!.textContent).toContain(label);
         }
-        // 默认按「初筛全过 ↓」排序：信号一(5) -> Donchian(2) -> EMA(0)
+        // 自动重算状态栏可见
+        expect(container.textContent).toContain('每小时整点自动重算');
+        expect(container.textContent).toContain('上次更新');
+        expect(container.textContent).toContain('下次自动运行');
+        // 默认按「OOS 收益中位数 ↓」排序：EMA(18.53%) -> 信号一(6.25%) -> Donchian(1.64%)
+        expect(screen.getByRole('columnheader', { name: /OOS 收益中位数/ }).getAttribute('aria-sort')).toBe('descending');
         const familyRows = Array.from(container.querySelectorAll('table')[0].querySelectorAll('tbody tr'));
         expect(familyRows.map((tr) => tr.querySelector('td')?.textContent)).toEqual([
+          'EMA 趋势跟踪',
           '信号一：主力震荡铺单',
           'Donchian 突破',
-          'EMA 趋势跟踪',
+        ]);
+        // 下方排行榜默认按「OOS % ↓」收益率降序：SOL(26.40%) -> ETH(18.09%) -> BTC(-4.15%)
+        expect(screen.getByRole('columnheader', { name: /OOS %/ }).getAttribute('aria-sort')).toBe('descending');
+        const leaderRows = Array.from(container.querySelectorAll('table')[1].querySelectorAll('tbody tr'));
+        expect(leaderRows.map((tr) => tr.querySelector('td .mono')?.textContent)).toEqual([
+          'SOL_1h_st_half_194',
+          'ETH_4h_sig1_142',
+          'BTC_1h_ema_3',
         ]);
       });
 
@@ -2588,8 +2676,11 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       ]);
       expect(screen.getByRole('columnheader', { name: /IS 收益中位数/ }).getAttribute('aria-sort')).toBe('descending');
 
-      // 点击「Pine」应请求正确的 /api/admin/kline-lab/pinescript/:id 路由
-      fireEvent.click(screen.getByRole('button', { name: 'Pine' }));
+      // 点击 ETH_4h_sig1_142 行（排序后第 2 行）的「Pine」应请求正确的路由
+      const ethRow = Array.from(container.querySelectorAll('table')[1].querySelectorAll('tbody tr')).find((tr) =>
+        tr.textContent?.includes('ETH_4h_sig1_142')
+      ) as HTMLElement;
+      fireEvent.click(within(ethRow).getByRole('button', { name: 'Pine' }));
       await waitFor(() => {
         const pineReq = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/pinescript/ETH_4h_sig1_142'));
         expect(pineReq).toBeDefined();
@@ -2598,7 +2689,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
 
       // 初筛排行榜严禁出现绕过 T0 的「+ 上实盘」旁路按钮，仅允许加入模拟试跑
       expect(screen.queryByRole('button', { name: '+ 上实盘' })).toBeNull();
-      fireEvent.click(screen.getByRole('button', { name: '+ 试跑' }));
+      fireEvent.click(within(ethRow).getByRole('button', { name: '+ 试跑' }));
       await waitFor(() => {
         const promoteReq = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/trials/promote'));
         expect(promoteReq).toBeDefined();
