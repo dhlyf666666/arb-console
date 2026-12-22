@@ -431,6 +431,32 @@ export interface StrategyGateNoticeView {
   updated_at_ms: number;
 }
 
+export interface KlineInstanceProfile {
+  family: string;
+  family_label_zh: string;
+  family_label_en: string;
+  timeframe: string;
+  venue: ExchangeId;
+  execution_mode: 'paper' | 'live' | string;
+  gate_tier: string;
+  account_label?: string | null;
+  param_summary_zh: string;
+  latest_indicator_summary: string;
+  equity_usd: string | number;
+  net_pnl_usd: string | number;
+  fees_paid_usd: string | number;
+  funding_net_usd: string | number;
+  current_drawdown_pct: string | number;
+  max_drawdown_circuit_breaker_pct: string | number;
+  circuit_broken: boolean;
+  circuit_break_reason?: string | null;
+  ambiguous_quarantined: boolean;
+  last_live_error?: string | null;
+  ledger_trades_count: number;
+  open_positions_count: number;
+  candidate?: Record<string, unknown> | null;
+}
+
 export interface InstanceLiveMonitorView {
   instance_id: string;
   name: string;
@@ -493,6 +519,7 @@ export interface InstanceLiveMonitorView {
   last_gate_notice?: StrategyGateNoticeView | null;
   recent_executions?: ExecutionReport[];
   recent_candidates?: ArbitrageOpportunity[];
+  kline_profile?: KlineInstanceProfile | null;
 }
 
 export interface WorkerVenueLatency {

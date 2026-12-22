@@ -21,7 +21,6 @@ export type AdminViewId =
   | 'adm-instances'
   | 'adm-wizard'
   | 'adm-backtest'
-  | 'adm-screening-lab'
   | 'adm-opportunities'
   | 'adm-leaderboard'
   | 'adm-quant-ml'
@@ -119,16 +118,21 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
       {
         view: 'adm-backtest',
         groupId: 'sgrp-strategies',
-        zh: ['历史回测', '输入延迟和手续费假设，比较不同条件下的策略回测结果。'],
-        en: ['Backtests', 'Compare simulated strategy returns under different latency and fee assumptions.'],
+        zh: ['历史回测', '套利延迟回放与 K 线 36 家族 6 关策略筛选实验室。'],
+        en: ['Backtests', 'Arbitrage tick replay and 36-family Kline 6-gate screening lab.'],
         terms: '模拟收益 历史收益 手续费率 backtest',
-      },
-      {
-        view: 'adm-screening-lab',
-        groupId: 'sgrp-strategies',
-        zh: ['K线信号策略', '36 家族技术指标 6 关回测筛选、模拟试跑与实盘自动交易。'],
-        en: ['Kline Signal Strategies', '36-family indicator 6-gate screening, paper trials and live auto-trading.'],
-        terms: 'K线信号策略 指标策略 趋势策略 实盘信号 上实盘 回测筛选 6关 模拟试跑 36家族 24组 Supertrend 信号一 海龟 一目均衡表 VWAP KAMA 多周期共振 TradingView Pine kline signal live',
+        tabs: {
+          tick: {
+            zh: '套利延迟回测',
+            en: 'Tick & Latency Replay',
+            terms: '模拟收益 历史收益 手续费率 Parquet Tick backtest',
+          },
+          kline: {
+            zh: 'K线 36 家族 6 关筛选',
+            en: '36-Family Kline 6-Gate Lab',
+            terms: 'K线信号策略 指标策略 趋势策略 实盘信号 上实盘 回测筛选 6关 模拟试跑 36家族 24组 Supertrend 信号一 海龟 一目均衡表 VWAP KAMA 多周期共振 TradingView Pine kline signal live',
+          },
+        },
       },
       {
         view: 'adm-opportunities',

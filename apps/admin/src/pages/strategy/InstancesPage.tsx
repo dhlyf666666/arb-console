@@ -3,11 +3,13 @@
  * 严格对齐 `POST /api/admin/instances/:id/toggle`、`PUT /api/admin/instances?mode=edit`（`expected_version` CAS）与 `POST /api/admin/strategies/deploy-observation-matrix`。
  */
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   PnlAmount,
   StrategyStatusHint,
   StrategyStatusTag,
+  fmtNum,
+  fmtSignedUsd,
   fmtUsd,
   getArchetypeLabel,
   getStageLabel,
@@ -16,6 +18,11 @@ import {
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
+import {
+  fmtKlineTf,
+  KlineLiveDeployModal,
+  type KlineDeployTarget,
+} from '../../components/modals/KlineLiveDeployModal';
 import { StrategyTotals } from '../../components/StrategyTotals';
 import type {
   DashboardStatePayload,
@@ -47,6 +54,52 @@ export default function InstancesPage({
   const conflicts = state?.pool_conflicts ?? [];
   const liveMap = new Map((state?.live_strategies ?? []).map((s) => [s.instance_id, s]));
 
+  const [engineFilter, setEngineFilter] = useState<'all' | 'arb' | 'kline'>('all');
+  const [modeFilter, setModeFilter] = useState<'all' | 'live' | 'paper'>('all');
+  const [query, setQuery] = useState('');
+  const [syncingKline, setSyncingKline] = useState(false);
+  const [klineDeployTarget, setKlineDeployTarget] = useState<{
+    target: KlineDeployTarget;
+    stage: InstanceLifecycleStage;
+  } | null>(null);
+  const [editingKlineInst, setEditingKlineInst] = useState<StrategyInstance | null>(null);
+
+  const hasKlineStrategies = useMemo(() => instances.some((i) => Boolean(i.kline_profile)), [instances]);
+
+  const filteredInstances = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return instances.filter((inst) => {
+      const isKline = Boolean(inst.kline_profile);
+      if (engineFilter === 'arb' && isKline) return false;
+      if (engineFilter === 'kline' && !isKline) return false;
+      const isLiveStage = inst.stage === 'canary_live' || inst.stage === 'production_live';
+      if (modeFilter === 'live' && !isLiveStage) return false;
+      if (modeFilter === 'paper' && isLiveStage) return false;
+      if (q) {
+        const kp = inst.kline_profile;
+        const hay = `${inst.name} ${inst.instance_id} ${inst.symbols.join(' ')} ${kp?.family_label_zh ?? ''} ${kp?.param_summary_zh ?? ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [engineFilter, instances, modeFilter, query]);
+
+  const syncKlineNow = async () => {
+    setSyncingKline(true);
+    try {
+      await adminApiFetch(apiConfig, '/api/admin/kline-lab/trials/seed-and-sync', {
+        method: 'POST',
+        body: '{}',
+      });
+      onToast(t('已完成 K 线行情与账本同步', 'Synced Kline feeds and ledgers'));
+      onRefresh();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSyncingKline(false);
+    }
+  };
+
   const toggleEnabled = async (inst: StrategyInstance) => {
     const nextEnabled = !inst.enabled;
     try {
@@ -74,6 +127,26 @@ export default function InstancesPage({
   };
 
   const promoteStage = async (inst: StrategyInstance, nextStage: InstanceLifecycleStage) => {
+    const kp = inst.kline_profile;
+    if (kp && kp.execution_mode === 'paper' && (nextStage === 'canary_live' || nextStage === 'production_live')) {
+      if (!kp.candidate) {
+        onToast(t('该 K 线模拟策略缺少候选参数快照，请前往历史回测重新部署', 'Missing candidate snapshot'), true);
+        return;
+      }
+      setKlineDeployTarget({
+        stage: nextStage,
+        target: {
+          strategy_id: inst.instance_id,
+          title_zh: inst.name,
+          family: kp.family,
+          symbols: inst.symbols,
+          timeframe: kp.timeframe,
+          param_summary_zh: kp.param_summary_zh,
+          candidate: kp.candidate,
+        },
+      });
+      return;
+    }
     if (nextStage === 'production_live' && inst.stage !== 'production_live') {
       const ok = await onRequestConfirm({
         title: t('确认晋升策略至全额实盘 (production_live)', 'Confirm Promotion to Production Live'),
@@ -168,12 +241,22 @@ export default function InstancesPage({
       ) : null}
 
       <div className="panel">
-        <div className="panel-header instance-header">
+        <div className="panel-header instance-header" style={{ flexWrap: 'wrap', gap: 10 }}>
           <h3 className="panel-title">
             {t('策略实例', 'Strategies')} ({state?.instances?.length ?? '—'})
           </h3>
           <StrategyTotals instances={state?.instances} />
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {hasKlineStrategies ? (
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={syncingKline}
+                onClick={() => void syncKlineNow()}
+              >
+                {syncingKline ? t('同步 K 线中...', 'Syncing...') : t('同步 K 线行情', 'Sync Klines')}
+              </button>
+            ) : null}
             <button type="button" className="btn btn-xs btn-tinted" onClick={deployObservationMatrix}>
               {t('部署 18 套影子策略', 'Deploy 18-Algo Shadow Matrix')}
             </button>
@@ -181,6 +264,43 @@ export default function InstancesPage({
               {t('+ 新建策略实例', '+ Create Strategy')}
             </button>
           </div>
+        </div>
+
+        <div className="list-toolbar" style={{ padding: '8px 16px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          <div className="segmented" role="group" aria-label={t('策略类型筛选', 'Engine Filter')}>
+            <button type="button" className={`seg-btn ${engineFilter === 'all' ? 'is-active' : ''}`} onClick={() => setEngineFilter('all')}>
+              {t('全部引擎', 'All')}
+            </button>
+            <button type="button" className={`seg-btn ${engineFilter === 'arb' ? 'is-active' : ''}`} onClick={() => setEngineFilter('arb')}>
+              {t('套利与量化', 'Arb & Quant')}
+            </button>
+            <button type="button" className={`seg-btn ${engineFilter === 'kline' ? 'is-active' : ''}`} onClick={() => setEngineFilter('kline')}>
+              {t('K线信号', 'Kline Signal')}
+            </button>
+          </div>
+          <div className="segmented" role="group" aria-label={t('运行阶段筛选', 'Stage Filter')}>
+            <button type="button" className={`seg-btn ${modeFilter === 'all' ? 'is-active' : ''}`} onClick={() => setModeFilter('all')}>
+              {t('全部阶段', 'All Stages')}
+            </button>
+            <button type="button" className={`seg-btn ${modeFilter === 'live' ? 'is-active' : ''}`} onClick={() => setModeFilter('live')}>
+              {t('实盘', 'Live')}
+            </button>
+            <button type="button" className={`seg-btn ${modeFilter === 'paper' ? 'is-active' : ''}`} onClick={() => setModeFilter('paper')}>
+              {t('模拟试跑', 'Paper')}
+            </button>
+          </div>
+          <input
+            type="search"
+            className="nav-search-input"
+            aria-label={t('搜索策略', 'Search strategies')}
+            placeholder={t('搜索名称、ID、币种或参数...', 'Search name, ID, symbol...')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            style={{ minWidth: 200 }}
+          />
+          <span className="muted" style={{ marginLeft: 'auto', fontSize: 'var(--text-caption-1)' }}>
+            {t(`显示 ${filteredInstances.length} / ${instances.length} 组`, `${filteredInstances.length} / ${instances.length}`)}
+          </span>
         </div>
 
         <div className="table-wrap">
@@ -196,23 +316,56 @@ export default function InstancesPage({
               </tr>
             </thead>
             <tbody>
-              {instances.length > 0 ? (
-                instances.map((inst) => (
+              {filteredInstances.length > 0 ? (
+                filteredInstances.map((inst) => {
+                  const kp = inst.kline_profile;
+                  return (
                   <tr key={inst.instance_id}>
                     <td>
                       <strong>{inst.name}</strong>
-                      <div className="muted" style={{ fontSize: 'var(--text-caption-1)' }}>
-                        {getArchetypeLabel(inst.archetype, isEn)} ·{' '}
-                        <span className="mono">
-                          {inst.instance_id} (v{inst.version ?? 1})
-                        </span>
-                      </div>
+                      {kp ? (
+                        <>
+                          <div className="muted" style={{ fontSize: 'var(--text-caption-1)' }}>
+                            <span className="tag" style={{ marginRight: 6 }}>
+                              {isEn ? kp.family_label_en : kp.family_label_zh} · {fmtKlineTf(kp.timeframe)}
+                            </span>
+                            <span className="mono">{inst.symbols.map((s) => s.replace('/USDT', '')).join('/')} · {kp.venue.toUpperCase()}</span>
+                          </div>
+                          <div className="muted" style={{ fontSize: 'var(--text-caption-2)', marginTop: 2 }}>
+                            {kp.param_summary_zh}
+                          </div>
+                        </>
+                      ) : (
+                        <div className="muted" style={{ fontSize: 'var(--text-caption-1)' }}>
+                          {getArchetypeLabel(inst.archetype, isEn)} ·{' '}
+                          <span className="mono">
+                            {inst.instance_id} (v{inst.version ?? 1})
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td className="amount">
                       <span className="mono"><PnlAmount value={inst.realized_pnl_usd} /></span>
-                      <div className="muted">
-                        {t(`执行 ${inst.trades_count ?? '—'} 笔`, `${inst.trades_count ?? '—'} executions`)}
-                      </div>
+                      {kp ? (
+                        kp.execution_mode === 'paper' ? (
+                          <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>
+                            {t('模拟净利 ', 'Paper ')}
+                            <span className={Number(kp.net_pnl_usd) >= 0 ? 'pos' : 'neg'}>
+                              {fmtSignedUsd(kp.net_pnl_usd, 2)}
+                            </span>
+                            {' · '}
+                            {t(`权益 ${fmtUsd(kp.equity_usd, 2)} (${kp.ledger_trades_count} 笔)`, `Eq ${fmtUsd(kp.equity_usd, 2)} (${kp.ledger_trades_count})`)}
+                          </div>
+                        ) : (
+                          <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>
+                            {t(`执行 ${inst.trades_count ?? 0} 笔 · 权益 ${fmtUsd(kp.equity_usd, 2)}`, `${inst.trades_count ?? 0} fills · Eq ${fmtUsd(kp.equity_usd, 2)}`)}
+                          </div>
+                        )
+                      ) : (
+                        <div className="muted">
+                          {t(`执行 ${inst.trades_count ?? '—'} 笔`, `${inst.trades_count ?? '—'} executions`)}
+                        </div>
+                      )}
                     </td>
                     <td>
                       <select
@@ -231,9 +384,33 @@ export default function InstancesPage({
                     </td>
                     <td className="mono">
                       {fmtUsd(inst.allocated_capital_usd, 0)} / {fmtUsd(inst.order_notional_usd, 0)}
+                      {kp ? (
+                        <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>
+                          {t(`回撤 ${fmtNum(kp.current_drawdown_pct, 2)}% / ${fmtNum(kp.max_drawdown_circuit_breaker_pct, 0)}%`, `DD ${fmtNum(kp.current_drawdown_pct, 2)}%/${fmtNum(kp.max_drawdown_circuit_breaker_pct, 0)}%`)}
+                        </div>
+                      ) : null}
                     </td>
                     <td>
                       {(() => {
+                        if (kp) {
+                          if (kp.ambiguous_quarantined) return <span className="tag tag-negative">{t('未知单隔离', 'Quarantined')}</span>;
+                          if (kp.circuit_broken) return <span className="tag tag-negative">{t('回撤熔断', 'Breaker')}</span>;
+                          if (!inst.enabled) return <span className="tag">{t('已停用', 'Stopped')}</span>;
+                          return (
+                            <>
+                              <span className={`tag ${inst.pause_new_orders ? 'tag-warning' : 'tag-positive'}`}>
+                                {inst.pause_new_orders
+                                  ? t('只平不开', 'Close-Only')
+                                  : kp.execution_mode === 'paper'
+                                    ? t('模拟运行', 'Paper Running')
+                                    : t('实盘运行', 'Live Running')}
+                              </span>
+                              <div className="muted mono" style={{ fontSize: 'var(--text-caption-2)', marginTop: 2 }}>
+                                {kp.latest_indicator_summary}
+                              </div>
+                            </>
+                          );
+                        }
                         const liveItem = liveMap.get(inst.instance_id);
                         const st = liveItem
                           ? resolveStrategyStatusPresentation(liveItem, state ?? undefined, isEn)
@@ -262,6 +439,28 @@ export default function InstancesPage({
                         >
                           {t('实仓详情', 'Runtime')}
                         </button>
+                        {kp && kp.execution_mode === 'paper' && kp.candidate && inst.symbols.length === 1 ? (
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-primary"
+                            onClick={() =>
+                              setKlineDeployTarget({
+                                stage: 'canary_live',
+                                target: {
+                                  strategy_id: inst.instance_id,
+                                  title_zh: inst.name,
+                                  family: kp.family,
+                                  symbols: inst.symbols,
+                                  timeframe: kp.timeframe,
+                                  param_summary_zh: kp.param_summary_zh,
+                                  candidate: kp.candidate!,
+                                },
+                              })
+                            }
+                          >
+                            {t('+ 上实盘', 'Deploy Live')}
+                          </button>
+                        ) : null}
                         <button
                           type="button"
                           className="btn btn-xs"
@@ -272,7 +471,7 @@ export default function InstancesPage({
                         <button
                           type="button"
                           className="btn btn-xs"
-                          onClick={() => onOpenEditInstance(inst)}
+                          onClick={() => (kp ? setEditingKlineInst(inst) : onOpenEditInstance(inst))}
                         >
                           {t('参数', 'Edit')}
                         </button>
@@ -286,12 +485,13 @@ export default function InstancesPage({
                       </div>
                     </td>
                   </tr>
-                ))
+                  );
+                })
               ) : (
                 <tr>
                   <td colSpan={6} className="muted">
                     {state?.instances
-                      ? t('暂无策略实例，可通过部署向导或右上角创建', 'No strategy instances configured')
+                      ? t('暂无匹配策略实例，可通过筛选条件调整或右上角创建', 'No matching strategy instances')
                       : t('正在同步策略列表', 'Syncing strategies')}
                   </td>
                 </tr>
@@ -300,6 +500,20 @@ export default function InstancesPage({
           </table>
         </div>
       </div>
+
+      <KlineLiveDeployModal
+        target={klineDeployTarget?.target ?? null}
+        editingInstance={klineDeployTarget ? null : editingKlineInst}
+        initialStage={klineDeployTarget?.stage}
+        apiConfig={apiConfig}
+        onToast={onToast}
+        onRequestConfirm={onRequestConfirm}
+        onDone={onRefresh}
+        onClose={() => {
+          setKlineDeployTarget(null);
+          setEditingKlineInst(null);
+        }}
+      />
     </section>
   );
 }

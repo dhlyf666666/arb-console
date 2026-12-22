@@ -250,7 +250,11 @@ function StrategyRow({ item, displayName, status, actions }: StrategySnapshot & 
     <tr data-strategy={item.instance_id}>
       <td>
         <strong title={item.instance_id}>{displayName}</strong>
-        <div className="muted">{getArchetypeLabel(item.archetype ?? '', isEn)}</div>
+        <div className="muted">
+          {item.kline_profile
+            ? `${isEn ? `Kline · ${item.kline_profile.family_label_en}` : `K线信号 · ${item.kline_profile.family_label_zh}`} (${item.kline_profile.timeframe})`
+            : getArchetypeLabel(item.archetype ?? '', isEn)}
+        </div>
       </td>
       <td>
         <StrategyStatusTag status={status} />

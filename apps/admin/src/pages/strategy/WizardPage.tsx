@@ -14,6 +14,11 @@ import {
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
+import {
+  fmtKlineTf,
+  KlineLiveDeployModal,
+  type KlineDeployTarget,
+} from '../../components/modals/KlineLiveDeployModal';
 import type {
   DashboardStatePayload,
   DepthTier,
@@ -124,6 +129,46 @@ export default function WizardPage({
   const [autoEnable, setAutoEnable] = useState(false);
   const [customName, setCustomName] = useState('');
   const [busyArch, setBusyArch] = useState<string | null>(null);
+  const [klineTemplates, setKlineTemplates] = useState<Array<{
+    strategy_id: string;
+    title_zh: string;
+    family: string;
+    symbols: string[];
+    timeframe: string;
+    gate_tier: string;
+    param_summary_zh: string;
+    candidate?: Record<string, unknown>;
+  }>>([]);
+  const [deployTarget, setDeployTarget] = useState<KlineDeployTarget | null>(null);
+
+  useEffect(() => {
+    if (catKey !== 'kline_verified' || klineTemplates.length > 0) return;
+    let active = true;
+    void (async () => {
+      try {
+        const res = await adminApiFetch<{
+          trials?: Array<{
+            strategy_id: string;
+            title_zh: string;
+            family: string;
+            symbols: string[];
+            timeframe: string;
+            gate_tier: string;
+            param_summary_zh: string;
+            candidate?: Record<string, unknown>;
+          }>;
+        }>(apiConfig, '/api/admin/kline-lab/overview');
+        if (active && Array.isArray(res.trials)) {
+          setKlineTemplates(res.trials);
+        }
+      } catch (err) {
+        if (active) onToast(err instanceof Error ? err.message : String(err), true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [apiConfig, catKey, klineTemplates.length, onToast]);
 
   useEffect(() => {
     let active = true;
@@ -391,8 +436,77 @@ export default function WizardPage({
             {isEn ? cat.en : cat.zh} ({cat.archetypes.length})
           </button>
         ))}
+        <button
+          type="button"
+          className={`seg-btn ${catKey === 'kline_verified' ? 'is-active' : ''}`}
+          onClick={() => setCatKey('kline_verified')}
+        >
+          {t('K线信号优选模板', 'Verified Kline Templates')} ({klineTemplates.length || 24})
+        </button>
       </div>
 
+      {catKey === 'kline_verified' ? (
+        <div className="strategy-cards-grid">
+          {klineTemplates.map((tpl) => (
+            <article key={tpl.strategy_id} className="live-strat-card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8 }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 'var(--text-headline)' }}>{tpl.title_zh}</h3>
+                  <span className="mono muted" style={{ fontSize: 'var(--text-caption-2)' }}>
+                    {tpl.strategy_id} · {tpl.symbols.join('/')} · {fmtKlineTf(tpl.timeframe)}
+                  </span>
+                </div>
+                <span className={`tag ${tpl.gate_tier === 'passed_6_gates' ? 'tag-positive' : 'tag-cyan'}`}>
+                  {tpl.gate_tier === 'passed_6_gates' ? t('6关全过', '6 Gates') : t('过前5关', '5 Gates')}
+                </span>
+              </div>
+              <p style={{ margin: 0, fontSize: 'var(--text-footnote)' }}>{tpl.param_summary_zh}</p>
+              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginTop: 'auto' }}>
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={!tpl.candidate}
+                  onClick={async () => {
+                    if (!tpl.candidate) return;
+                    try {
+                      await adminApiFetch(apiConfig, '/api/admin/kline-lab/trials/promote', {
+                        method: 'POST',
+                        body: JSON.stringify({ candidate: tpl.candidate, gate_tier: tpl.gate_tier }),
+                      });
+                      onToast(t(`已加入策略列表模拟试跑：${tpl.strategy_id}`, `Added ${tpl.strategy_id}`));
+                      onRefresh();
+                      onNavigateInstances();
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : String(err), true);
+                    }
+                  }}
+                >
+                  {t('+ 加入模拟试跑', 'Add Paper Trial')}
+                </button>
+                {tpl.symbols.length === 1 && tpl.candidate ? (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-primary"
+                    onClick={() =>
+                      setDeployTarget({
+                        strategy_id: tpl.strategy_id,
+                        title_zh: tpl.title_zh,
+                        family: tpl.family,
+                        symbols: tpl.symbols,
+                        timeframe: tpl.timeframe,
+                        param_summary_zh: tpl.param_summary_zh,
+                        candidate: tpl.candidate!,
+                      })
+                    }
+                  >
+                    {t('+ 部署实盘', 'Deploy Live')}
+                  </button>
+                ) : null}
+              </div>
+            </article>
+          ))}
+        </div>
+      ) : (
       <div className="strategy-cards-grid">
         {activeCat.archetypes.map((arch) => {
           const spec = STRATEGY_DEPLOY_SPECS[arch];
@@ -455,6 +569,19 @@ export default function WizardPage({
           );
         })}
       </div>
+      )}
+
+      <KlineLiveDeployModal
+        target={deployTarget}
+        apiConfig={apiConfig}
+        onToast={onToast}
+        onRequestConfirm={onRequestConfirm}
+        onDone={() => {
+          onRefresh();
+          onNavigateInstances();
+        }}
+        onClose={() => setDeployTarget(null)}
+      />
     </section>
   );
 }

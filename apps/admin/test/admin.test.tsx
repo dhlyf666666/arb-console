@@ -74,7 +74,7 @@ import AlertsWebhookPage from '../src/pages/risk/AlertsWebhookPage';
 import DailyRiskLimitsPage from '../src/pages/risk/DailyRiskLimitsPage';
 import GlobalStatusPage from '../src/pages/risk/GlobalStatusPage';
 import InstancesPage from '../src/pages/strategy/InstancesPage';
-import ScreeningLabPage from '../src/pages/strategy/ScreeningLabPage';
+import BacktestPage from '../src/pages/strategy/BacktestPage';
 import WizardPage from '../src/pages/strategy/WizardPage';
 import ConfigAuditPage from '../src/pages/system/ConfigAuditPage';
 import UsersSessionsPage from '../src/pages/system/UsersSessionsPage';
@@ -451,7 +451,7 @@ describe('Domain Engines: QR, Cash Ledger, Strategy Status & Multi-Frame WS Coal
     expect(STRATEGY_DEPLOY_SPECS.quant_as_market_maker.bestFitZh.length).toBeGreaterThan(5);
     expect(Object.keys(STRATEGY_ALGO_META)).toHaveLength(24);
     expect(ADMIN_MENU_GROUPS).toHaveLength(7);
-    expect(ADMIN_PAGE_INDEX.size).toBe(30);
+    expect(ADMIN_PAGE_INDEX.size).toBe(29);
     expect(defaultOptimalLeverageForArchetype('spatial_maker_taker')).toBe(5);
     expect(resolveAccountRegionView({ exchange: 'hyperliquid' }).regionCode).toBe('ap-northeast-1');
 
@@ -2370,7 +2370,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     uDto();
   });
 
-  it('submits full ScreeningRunConfig with gates on run-screening and renders leaderboard in ScreeningLabPage', async () => {
+  it('submits full ScreeningRunConfig with gates on run-screening and renders leaderboard inside BacktestPage kline tab', async () => {
     const calls: Array<{ url: string; method: string; body: unknown }> = [];
     const mockReport = {
       run_id: 'run-test-1',
@@ -2532,7 +2532,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     try {
       const { container, unmount } = render(
         <I18nProvider>
-          <ScreeningLabPage
+          <BacktestPage
             apiConfig={{ apiOrigin: 'http://localhost:8080', token: 'tok-test' }}
             onToast={(msg, isError = false) => toasts.push({ msg, isError })}
             onRequestConfirm={async () => true}
@@ -2540,7 +2540,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         </I18nProvider>
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /36 家族 6 关回测筛选实验室/ }));
+      fireEvent.click(screen.getByRole('tab', { name: /K线 36 家族 6 关筛选/ }));
       fireEvent.click(screen.getByRole('button', { name: /运行 36 家族 6 关回测/ }));
 
       await waitFor(() => {

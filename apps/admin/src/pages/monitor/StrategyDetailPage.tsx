@@ -13,6 +13,7 @@ import {
   classifyExecutionKind,
   fmtDateTime,
   fmtNum,
+  fmtSignedUsd,
   fmtUsd,
   PnlAmount,
   getArchetypeLabel,
@@ -26,6 +27,12 @@ import {
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
+import {
+  fmtKlineTf,
+  KlineLiveDeployModal,
+  KlinePineScriptModal,
+  type KlineDeployTarget,
+} from '../../components/modals/KlineLiveDeployModal';
 import { sameLedgerPosition } from './LedgerPositions';
 import type {
   DashboardStatePayload,
@@ -111,6 +118,8 @@ export default function StrategyDetailPage({
   const { isEn, t } = useI18n();
   const [runtimeSnap, setRuntimeSnap] = useState<StrategyRuntimeDetailResponse | null>(null);
   const [busy, setBusy] = useState(false);
+  const [pineOpen, setPineOpen] = useState(false);
+  const [klineDeployTarget, setKlineDeployTarget] = useState<KlineDeployTarget | null>(null);
 
   const loadRuntime = useCallback(async () => {
     try {
@@ -158,7 +167,43 @@ export default function StrategyDetailPage({
     uses_perp: ledger?.uses_perp ?? liveItem.uses_perp,
   });
   const { usesSpot, usesPerp } = scope;
+  const klineProfile = liveItem.kline_profile ?? runtimeSnap?.instance?.kline_profile ?? null;
   const statusInfo = resolveStrategyStatusPresentation(liveItem, state ?? undefined, isEn);
+
+  const handleResetKlineBreaker = async () => {
+    const ok = await onRequestConfirm({
+      title: t('确认重置熔断/隔离并重新启用', 'Reset Breaker / Quarantine & Resume'),
+      message: t(
+        '请确认已完成交易所真实持仓核对，重置后策略将从下一根已闭合 K 线恢复运行。',
+        'Ensure exchange positions are reconciled before resetting breaker or quarantine.'
+      ),
+      confirmLabel: t('确认重置并启用', 'Reset & Resume'),
+      danger: true,
+    });
+    if (!ok) return;
+    setBusy(true);
+    try {
+      await adminApiFetch(
+        apiConfig,
+        `/api/admin/kline-lab/trials/${encodeURIComponent(instanceId)}/toggle`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            enabled: true,
+            reset_circuit_breaker: true,
+            clear_ambiguous_quarantine: true,
+          }),
+        }
+      );
+      onToast(t('已重置熔断/隔离并恢复运行', 'Breaker/quarantine reset and resumed'));
+      onRefresh();
+      await loadRuntime();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const handleToggleEnabled = async () => {
     const nextEnabled = !liveItem.enabled;
@@ -454,6 +499,40 @@ export default function StrategyDetailPage({
           <button type="button" className="btn btn-xs" onClick={() => onOpenGuide(archKey)}>
             {t('策略说明', 'Strategy Guide')}
           </button>
+          {klineProfile ? (
+            <button type="button" className="btn btn-xs btn-tinted" onClick={() => setPineOpen(true)}>
+              Pine Script
+            </button>
+          ) : null}
+          {klineProfile && klineProfile.execution_mode === 'paper' && klineProfile.candidate && (liveItem.symbols?.length ?? 0) === 1 ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-primary"
+              onClick={() =>
+                setKlineDeployTarget({
+                  strategy_id: instanceId,
+                  title_zh: liveItem.name,
+                  family: klineProfile.family,
+                  symbols: liveItem.symbols ?? [],
+                  timeframe: klineProfile.timeframe,
+                  param_summary_zh: klineProfile.param_summary_zh,
+                  candidate: klineProfile.candidate!,
+                })
+              }
+            >
+              {t('晋升部署至实盘', 'Deploy to Live')}
+            </button>
+          ) : null}
+          {klineProfile && (klineProfile.circuit_broken || klineProfile.ambiguous_quarantined) ? (
+            <button
+              type="button"
+              className="btn btn-xs btn-warning"
+              disabled={busy}
+              onClick={() => void handleResetKlineBreaker()}
+            >
+              {t('重置熔断/隔离并启用', 'Reset & Resume')}
+            </button>
+          ) : null}
           <button
             id="btn-detail-toggle"
             type="button"
@@ -508,6 +587,53 @@ export default function StrategyDetailPage({
       </div>
 
       <StrategyStatusHint status={statusInfo} detail />
+
+      {klineProfile ? (
+        <div className="panel">
+          <div className="panel-header">
+            <h3 className="panel-title">
+              {t('K线技术指标与风控档案', 'Kline Signal Indicators & Risk')}
+            </h3>
+            <span className="tag mono">
+              {isEn ? klineProfile.family_label_en : klineProfile.family_label_zh} · {fmtKlineTf(klineProfile.timeframe)} · {klineProfile.venue.toUpperCase()}
+            </span>
+          </div>
+          <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ fontSize: 'var(--text-footnote)' }}>
+              <strong>{t('规则参数：', 'Parameters: ')}</strong>
+              {klineProfile.param_summary_zh}
+            </div>
+            <div className="mono muted" style={{ fontSize: 'var(--text-caption-1)' }}>
+              {t('最新已闭合 K 线指标：', 'Latest Closed Bar: ')}
+              {klineProfile.latest_indicator_summary}
+            </div>
+            <div className="kpi-grid">
+              <div className="kpi-card">
+                <div className="kpi-label">{t('策略权益 / 本金', 'Equity / Capital')}</div>
+                <div className="kpi-value mono">{fmtUsd(klineProfile.equity_usd, 2)}</div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">{t('扣费净盈亏', 'Net PnL')}</div>
+                <div className={`kpi-value mono ${Number(klineProfile.net_pnl_usd) >= 0 ? 'pos' : 'neg'}`}>
+                  {fmtSignedUsd(klineProfile.net_pnl_usd, 4)}
+                </div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">{t('资金费净额 / 手续费', 'Funding / Fees')}</div>
+                <div className="kpi-value mono">
+                  {fmtSignedUsd(klineProfile.funding_net_usd, 3)} / {fmtUsd(klineProfile.fees_paid_usd, 3)}
+                </div>
+              </div>
+              <div className="kpi-card">
+                <div className="kpi-label">{t('当前回撤 / 硬熔断线', 'Drawdown / Breaker')}</div>
+                <div className="kpi-value mono">
+                  {fmtNum(klineProfile.current_drawdown_pct, 2)}% / {fmtNum(klineProfile.max_drawdown_circuit_breaker_pct, 0)}%
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <StrategyExecutionOverview
         item={liveItem}
@@ -830,6 +956,28 @@ export default function StrategyDetailPage({
             </div>
           </div>
         </div>
+      ) : null}
+
+      {klineProfile ? (
+        <>
+          <KlinePineScriptModal
+            strategyId={pineOpen ? instanceId : null}
+            apiConfig={apiConfig}
+            onToast={onToast}
+            onClose={() => setPineOpen(false)}
+          />
+          <KlineLiveDeployModal
+            target={klineDeployTarget}
+            apiConfig={apiConfig}
+            onToast={onToast}
+            onRequestConfirm={onRequestConfirm}
+            onDone={() => {
+              onRefresh();
+              void loadRuntime();
+            }}
+            onClose={() => setKlineDeployTarget(null)}
+          />
+        </>
       ) : null}
     </section>
   );

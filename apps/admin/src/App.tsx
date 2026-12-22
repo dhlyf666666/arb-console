@@ -50,7 +50,6 @@ const WizardPage = lazy(() => import('./pages/strategy/WizardPage'));
 const InstancesPage = lazy(() => import('./pages/strategy/InstancesPage'));
 const LeaderboardPage = lazy(() => import('./pages/strategy/LeaderboardPage'));
 const QuantMlPage = lazy(() => import('./pages/strategy/QuantMlPage'));
-const ScreeningLabPage = lazy(() => import('./pages/strategy/ScreeningLabPage'));
 
 const WalletsPage = lazy(() => import('./pages/capital/WalletsPage'));
 const TreasuryPage = lazy(() => import('./pages/capital/TreasuryPage'));
@@ -555,13 +554,13 @@ export function App(): React.ReactElement {
       case 'adm-leaderboard':
         return <LeaderboardPage state={dashState} />;
       case 'adm-backtest':
-        return <BacktestPage apiConfig={apiConfig} onToast={pushToast} />;
-      case 'adm-screening-lab':
         return (
-          <ScreeningLabPage
+          <BacktestPage
             apiConfig={apiConfig}
             onToast={pushToast}
             onRequestConfirm={requestConfirm}
+            onRefresh={refreshState}
+            onNavigateInstances={() => handleSelectView('adm-instances')}
           />
         );
       case 'adm-quant-ml':

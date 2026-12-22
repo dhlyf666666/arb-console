@@ -17,7 +17,7 @@ describe('管理端菜单归属', () => {
     ['交易明细', 'sgrp-monitor', 'adm-strategy-records', ''],
     ['交易所账本', 'sgrp-monitor', 'adm-exchange-ledger', ''],
     ['策略模板', 'sgrp-strategies', 'adm-wizard', ''],
-    ['K线信号策略', 'sgrp-strategies', 'adm-screening-lab', ''],
+    ['K线信号策略', 'sgrp-strategies', 'adm-backtest', 'kline'],
     ['实时套利机会', 'sgrp-strategies', 'adm-opportunities', ''],
     ['算法信号排行', 'sgrp-strategies', 'adm-leaderboard', ''],
     ['账户池占用', 'sgrp-exchanges', 'adm-accounts', 'pool'],

@@ -9,8 +9,11 @@ import {
   getArchetypeLabel,
   parseStrictFiniteNumber,
   useI18n,
+  usePageTab,
 } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
+import type { ConfirmDialogState } from '../../components/ConfirmDialog';
+import { KlineScreeningPanel } from '../../components/KlineScreeningPanel';
 import type { BacktestReportView, StrategyArchetype } from '../../types/domain';
 
 const MIN_REPLAY_TICKS = 50;
@@ -32,15 +35,26 @@ function hasReportMetrics(report?: BacktestReportView): report is BacktestReport
     && metrics.every(value => parseStrictFiniteNumber(value) !== null);
 }
 
-/** 保留用户填写的回测参数，仅展示最近一次成功校验的回测结果。 */
+/** 保留用户填写的回测参数，仅展示最近一次成功校验的回测结果，并内嵌 36 家族 K 线 6 关筛选实验室。 */
 export default function BacktestPage({
   apiConfig,
   onToast,
+  onRequestConfirm,
+  onRefresh,
+  onNavigateInstances,
 }: {
   apiConfig: ApiClientConfig;
   onToast: (msg: string, isError?: boolean) => void;
+  onRequestConfirm?: (opts: Omit<ConfirmDialogState, 'open'>) => Promise<boolean>;
+  onRefresh?: () => void;
+  onNavigateInstances?: () => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
+  const tabs = [
+    ['tick', t('套利延迟回测', 'Tick & Latency Replay')],
+    ['kline', t('K线 36 家族 6 关筛选', '36-Family Kline 6-Gate Lab')],
+  ] as const;
+  const [tab, setTab] = usePageTab(tabs);
   const [archetype, setArchetype] = useState<StrategyArchetype>('lead_lag_maker_basis_mr');
   const [symbol, setSymbol] = useState('ETH/USDT');
   const [initialCapitalUsd, setInitialCapitalUsd] = useState('10000');
@@ -112,7 +126,32 @@ export default function BacktestPage({
 
   return (
     <section id="view-adm-backtest" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <form className="panel" onSubmit={runBacktest}>
+      <div className="segmented" role="tablist" aria-label={t('历史回测模式', 'Backtest Mode')}>
+        {tabs.map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            role="tab"
+            aria-selected={tab === key}
+            className={`seg-btn ${tab === key ? 'is-active' : ''}`}
+            onClick={() => setTab(key)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === 'kline' ? (
+        <KlineScreeningPanel
+          apiConfig={apiConfig}
+          onToast={onToast}
+          onRequestConfirm={onRequestConfirm}
+          onRefresh={onRefresh}
+          onNavigateInstances={onNavigateInstances}
+        />
+      ) : (
+        <>
+          <form className="panel" onSubmit={runBacktest}>
         <div className="panel-header">
           <h3 className="panel-title">{t('真实历史 Tick / Parquet 特征库确定性回放回测', 'Deterministic Tick & Parquet Replay Backtester')}</h3>
           <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -236,6 +275,8 @@ export default function BacktestPage({
           </div>
         </div>
       ) : null}
+        </>
+      )}
     </section>
   );
 }

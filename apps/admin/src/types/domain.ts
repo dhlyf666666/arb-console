@@ -12,6 +12,7 @@ import type {
   ExchangeId,
   InstanceLifecycleStage,
   InstrumentType,
+  KlineInstanceProfile,
   LossProtectionAction,
   SharedTelemetryStateView,
   StrategyArchetype,
@@ -52,6 +53,7 @@ export {
   type InstanceLifecycleStage,
   type InstanceLiveMonitorView,
   type InstrumentType,
+  type KlineInstanceProfile,
   type LakeArchivedObjectView,
   type LakeDatasetKindView,
   type LossProtectionAction,
@@ -250,6 +252,7 @@ export interface SymbolRoutingRule {
   slippage_bps_override?: string | number | null;
   version?: number;
   expected_version?: number;
+  kline_profile?: KlineInstanceProfile | null;
 }
 
 export interface StrategyInstance {
@@ -286,6 +289,7 @@ export interface StrategyInstance {
   alpha_decay_50ms_survival_pct?: string | number;
   version?: number;
   expected_version?: number;
+  kline_profile?: KlineInstanceProfile | null;
 }
 
 export interface InstrumentSpec {

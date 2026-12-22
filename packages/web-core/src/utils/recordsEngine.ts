@@ -257,10 +257,17 @@ export function mergeLiveStateIntoRecordsSnapshot(
         ownerByKey.set(positionIdentityKey(row), row.strategy_ids);
       }
     }
-    nextPositions = livePositions.map((row) => {
-      const preserved = row.strategy_ids?.length ? row.strategy_ids : ownerByKey.get(positionIdentityKey(row));
-      return preserved?.length ? { ...row, strategy_ids: preserved } : row;
-    });
+    const liveKeys = new Set(livePositions.map((row) => positionIdentityKey(row)));
+    const preservedKlineRows = snapPositions.filter(
+      (row) => row.uid?.startsWith('kline-') && !liveKeys.has(positionIdentityKey(row))
+    );
+    nextPositions = [
+      ...livePositions.map((row) => {
+        const preserved = row.strategy_ids?.length ? row.strategy_ids : ownerByKey.get(positionIdentityKey(row));
+        return preserved?.length ? { ...row, strategy_ids: preserved } : row;
+      }),
+      ...preservedKlineRows,
+    ];
   }
 
   const nextHedges =
