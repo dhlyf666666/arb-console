@@ -29,6 +29,8 @@ export default function AlertsWebhookPage({
   const [notifyRollback, setNotifyRollback] = useState(true);
   const [notifyBreaker, setNotifyBreaker] = useState(true);
   const [notifySkew, setNotifySkew] = useState(true);
+  const [notifyKlineTrial, setNotifyKlineTrial] = useState(true);
+  const [notifyKlineScreening, setNotifyKlineScreening] = useState(true);
   const [diagnostics, setDiagnostics] = useState<Record<string, unknown> | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -45,6 +47,8 @@ export default function AlertsWebhookPage({
         setNotifyRollback(al.notify_on_rollback ?? true);
         setNotifyBreaker(al.notify_on_circuit_breaker ?? true);
         setNotifySkew(al.notify_on_skew ?? true);
+        setNotifyKlineTrial(al.notify_on_kline_trial ?? true);
+        setNotifyKlineScreening(al.notify_on_kline_screening ?? true);
       }
     } catch {
       // 保留当前表单状态
@@ -78,6 +82,8 @@ export default function AlertsWebhookPage({
         notify_on_rollback: notifyRollback,
         notify_on_circuit_breaker: notifyBreaker,
         notify_on_skew: notifySkew,
+        notify_on_kline_trial: notifyKlineTrial,
+        notify_on_kline_screening: notifyKlineScreening,
       };
       await adminApiFetch(apiConfig, '/api/admin/config/alerts', {
         method: 'PUT',
@@ -201,6 +207,22 @@ export default function AlertsWebhookPage({
               onChange={(e) => setNotifySkew(e.target.checked)}
             />
             {t('库存偏斜告警', 'Notify on Skew')}
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={notifyKlineTrial}
+              onChange={(e) => setNotifyKlineTrial(e.target.checked)}
+            />
+            {t('K线模拟开平仓与熔断', 'Notify on Kline Paper Trades & Breaker')}
+          </label>
+          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <input
+              type="checkbox"
+              checked={notifyKlineScreening}
+              onChange={(e) => setNotifyKlineScreening(e.target.checked)}
+            />
+            {t('36家族整点初筛摘要', 'Notify on Hourly 36-Family Screening')}
           </label>
         </div>
       </form>

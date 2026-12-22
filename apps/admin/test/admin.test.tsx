@@ -7,6 +7,7 @@ import {
   ALL_STRATEGY_ARCHETYPES,
   bpsToPctText,
   bytesToBase64Url,
+  classifyExecutionKind,
   computeAnnualizedFundingPct,
   computeRealizedCashLedger,
   decimalToScaledBigInt,
@@ -36,7 +37,7 @@ import {
   trimQuantityZeros,
 } from '@arb/web-core';
 import { App } from '../src/App';
-import type { ExchangeAccount } from '../src/types/domain';
+import type { DashboardStatePayload, ExchangeAccount } from '../src/types/domain';
 import {
   buildAdminWsSubscribeFrame,
   ingestAdminWsRawMessage,
@@ -2255,6 +2256,8 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         notify_on_rollback: true,
         notify_on_circuit_breaker: true,
         notify_on_skew: false,
+        notify_on_kline_trial: true,
+        notify_on_kline_screening: true,
       });
     });
 
@@ -2702,5 +2705,123 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('InstancesPage: K线模拟试跑行主显模拟总盈亏与在途持仓摘要，顶部实盘总览保持 0', () => {
+    const paperState = {
+      instances: [
+        {
+          instance_id: 'BTC_4h_sig1_138',
+          name: 'BTC 4h | 信号一：主力震荡铺单 [模拟试跑]',
+          archetype: 'quant_bb_fade',
+          stage: 'shadow_paper',
+          enabled: true,
+          allocated_capital_usd: '100',
+          order_notional_usd: '100',
+          symbols: ['BTC/USDT'],
+          account_ids: [],
+          realized_pnl_usd: '0',
+          trades_count: 0,
+          pause_new_orders: false,
+          kline_profile: {
+            family: 'sig1_osc_ladder',
+            family_label_zh: '信号一：主力震荡铺单',
+            family_label_en: 'Signal 1 Oscillation Ladder',
+            timeframe: '4h',
+            venue: 'binance',
+            execution_mode: 'paper',
+            gate_tier: 'passed_6_gates',
+            param_summary_zh: 'BB(20,2.0) 近3根触轨 + StochRSI 20/80 + ADX<25',
+            latest_indicator_summary: 'BB[44467.6/47772.4] · K=35.9 D=28.4 · ADX=13.3',
+            equity_usd: '100.4962',
+            net_pnl_usd: '-0.045',
+            unrealized_pnl_usd: '0.5412',
+            total_net_pnl_usd: '0.4962',
+            fees_paid_usd: '0.045',
+            funding_net_usd: '0',
+            current_drawdown_pct: '1.34',
+            max_drawdown_circuit_breaker_pct: '15',
+            circuit_broken: false,
+            ambiguous_quarantined: false,
+            ledger_trades_count: 0,
+            open_positions_count: 1,
+            open_position_summary_zh: '虚拟持多 BTC $100 @ 45016.20',
+            open_position_summary_en: 'Paper LONG BTC $100 @ 45016.20',
+          },
+        },
+      ],
+      live_strategies: [],
+      pool_conflicts: [],
+    } as unknown as DashboardStatePayload;
+
+    const { container, unmount } = render(
+      <I18nProvider>
+        <InstancesPage
+          state={paperState}
+          apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: 'tok' }}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={async () => false}
+          onOpenCreateInstance={() => {}}
+          onOpenEditInstance={() => {}}
+          onOpenStrategyDetail={() => {}}
+        />
+      </I18nProvider>,
+    );
+
+    const kpiSection = container.querySelector('.kpi-strip') ?? container;
+    expect(kpiSection.textContent).toContain('$0.0000');
+    const row = container.querySelector('tbody tr') as HTMLElement;
+    expect(row).toBeTruthy();
+    expect(within(row).getByText('模拟总盈亏')).toBeTruthy();
+    expect(row.textContent).toContain('+$0.4962');
+    expect(row.textContent).toContain('权益 $100.50 · 持仓 1 笔 · 已平 0 笔');
+    expect(within(row).getByText('虚拟持多 BTC $100 @ 45016.20')).toBeTruthy();
+    unmount();
+  });
+
+  it('classifyExecutionKind: 优先依据 execution_role 识别 K 线平仓/开仓/回滚徽章', () => {
+    const closeBadge = classifyExecutionKind(
+      {
+        execution_id: 'exec-close-1',
+        strategy: 'dislocation',
+        status: 'filled',
+        execution_role: 'exit',
+        summary: '[K线信号·Supertrend+ATR 半仓(0.5x)] 平多 ETH/USDT @ 1457.16 (硬止损触发)',
+        notes: 'ATR=14, mult=2.0',
+        timestamp_ms: 1_700_000_000_000,
+      },
+      false,
+    );
+    expect(closeBadge.kind).toBe('close');
+    expect(closeBadge.label).toBe('平仓');
+
+    const entryBadge = classifyExecutionKind(
+      {
+        execution_id: 'exec-entry-1',
+        strategy: 'dislocation',
+        status: 'filled',
+        execution_role: 'entry',
+        summary: '[K线信号·Supertrend+ATR 半仓(0.5x)] 开多 ETH/USDT @ 1503.94 (持仓中)',
+        notes: 'ATR=14, mult=2.0',
+        timestamp_ms: 1_700_000_000_000,
+      },
+      false,
+    );
+    expect(entryBadge.kind).toBe('entry');
+    expect(entryBadge.label).toBe('开仓');
+
+    const rollbackBadge = classifyExecutionKind(
+      {
+        execution_id: 'exec-rb-1',
+        strategy: 'dislocation',
+        status: 'filled',
+        execution_role: 'rollback',
+        timestamp_ms: 1_700_000_000_000,
+      },
+      false,
+    );
+    expect(rollbackBadge.kind).toBe('rollback');
+    expect(rollbackBadge.label).toBe('回滚');
   });
 });

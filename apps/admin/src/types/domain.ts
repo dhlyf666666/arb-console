@@ -450,6 +450,8 @@ export interface AlertsConfig {
   notify_on_rollback: boolean;
   notify_on_circuit_breaker: boolean;
   notify_on_skew: boolean;
+  notify_on_kline_trial?: boolean;
+  notify_on_kline_screening?: boolean;
 }
 
 export interface SystemConfig {

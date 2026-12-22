@@ -25,11 +25,15 @@ export interface ExecutionKindBadge {
 }
 
 /**
- * 根据成交回报状态与结构化备注归类执行类型（开仓 / 平仓 / 回滚 / 风控拦截）。
+ * 根据成交回报状态、`execution_role` 与结构化备注归类执行类型（开仓 / 平仓 / 回滚 / 风控拦截）。
  */
 export function classifyExecutionKind(exec: ExecutionReport, isEn: boolean): ExecutionKindBadge {
   const status = String(exec.status || '').toLowerCase();
-  if (status === 'rolled_back' || status === 'rollback_failed') {
+  if (
+    status === 'rolled_back' ||
+    status === 'rollback_failed' ||
+    exec.execution_role === 'rollback'
+  ) {
     return {
       kind: 'rollback',
       label: isEn ? 'Rollback' : '回滚',
@@ -48,6 +52,7 @@ export function classifyExecutionKind(exec: ExecutionReport, isEn: boolean): Exe
   const legs = exec.leg_results ?? exec.legs ?? [];
   const allRollbackLegs = legs.length > 0 && legs.every((leg) => Boolean(leg.is_rollback));
   const isClose =
+    exec.execution_role === 'exit' ||
     notes.includes('[CLOSE_DIRECTIONAL:') ||
     notes.includes('[CLOSE_POSITION') ||
     notes.includes('[UNWIND') ||

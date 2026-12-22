@@ -607,9 +607,13 @@ export default function StrategyDetailPage({
                 <div className="kpi-value mono">{fmtUsd(klineProfile.equity_usd, 2)}</div>
               </div>
               <div className="kpi-card">
-                <div className="kpi-label">{t('扣费净盈亏', 'Net PnL')}</div>
-                <div className={`kpi-value mono ${Number(klineProfile.net_pnl_usd) >= 0 ? 'pos' : 'neg'}`}>
-                  {fmtSignedUsd(klineProfile.net_pnl_usd, 4)}
+                <div className="kpi-label">{t('总净盈亏 (含浮盈)', 'Total Net PnL')}</div>
+                <div className={`kpi-value mono ${Number(klineProfile.total_net_pnl_usd ?? klineProfile.net_pnl_usd) >= 0 ? 'pos' : 'neg'}`}>
+                  {fmtSignedUsd(klineProfile.total_net_pnl_usd ?? klineProfile.net_pnl_usd, 4)}
+                </div>
+                <div className="kpi-sub">
+                  {t('已落袋', 'Realized')} {fmtSignedUsd(klineProfile.net_pnl_usd, 4)} · {t('浮盈', 'uPnL')}{' '}
+                  {fmtSignedUsd(klineProfile.unrealized_pnl_usd ?? 0, 4)}
                 </div>
               </div>
               <div className="kpi-card">
@@ -857,7 +861,10 @@ export default function StrategyDetailPage({
           <div className="panel">
             <div className="panel-header">
               <h3 className="panel-title">
-                {t('交易所真实成交明细', 'Venue Trade Fills')} ({trades.length})
+                {isPaperMode
+                  ? t('模拟虚拟成交明细', 'Paper Virtual Fills')
+                  : t('交易所真实成交明细', 'Venue Trade Fills')}{' '}
+                ({trades.length})
               </h3>
             </div>
             <div className="table-wrap">
@@ -911,7 +918,10 @@ export default function StrategyDetailPage({
           <div className="panel">
             <div className="panel-header">
               <h3 className="panel-title">
-                {t('交易所委托订单', 'Venue Orders')} ({orders.length})
+                {isPaperMode
+                  ? t('模拟虚拟委托订单', 'Paper Virtual Orders')
+                  : t('交易所委托订单', 'Venue Orders')}{' '}
+                ({orders.length})
               </h3>
             </div>
             <div className="table-wrap">

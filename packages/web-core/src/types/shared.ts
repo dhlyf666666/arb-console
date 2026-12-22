@@ -444,6 +444,8 @@ export interface KlineInstanceProfile {
   latest_indicator_summary: string;
   equity_usd: string | number;
   net_pnl_usd: string | number;
+  unrealized_pnl_usd?: string | number;
+  total_net_pnl_usd?: string | number;
   fees_paid_usd: string | number;
   funding_net_usd: string | number;
   current_drawdown_pct: string | number;
@@ -454,6 +456,8 @@ export interface KlineInstanceProfile {
   last_live_error?: string | null;
   ledger_trades_count: number;
   open_positions_count: number;
+  open_position_summary_zh?: string | null;
+  open_position_summary_en?: string | null;
   candidate?: Record<string, unknown> | null;
 }
 

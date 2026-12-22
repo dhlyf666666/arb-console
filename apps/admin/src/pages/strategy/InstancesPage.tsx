@@ -9,7 +9,6 @@ import {
   StrategyStatusHint,
   StrategyStatusTag,
   fmtNum,
-  fmtSignedUsd,
   fmtUsd,
   getArchetypeLabel,
   getStageLabel,
@@ -331,26 +330,46 @@ export default function InstancesPage({
                       )}
                     </td>
                     <td className="amount">
-                      <span className="mono"><PnlAmount value={inst.realized_pnl_usd} /></span>
-                      {kp ? (
-                        kp.execution_mode === 'paper' ? (
-                          <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>
-                            {t('模拟净利 ', 'Paper ')}
-                            <span className={Number(kp.net_pnl_usd) >= 0 ? 'pos' : 'neg'}>
-                              {fmtSignedUsd(kp.net_pnl_usd, 2)}
+                      {kp && kp.execution_mode === 'paper' ? (
+                        <>
+                          <div>
+                            <span className="tag" style={{ marginRight: 6 }}>
+                              {t('模拟总盈亏', 'Paper Total')}
                             </span>
-                            {' · '}
-                            {t(`权益 ${fmtUsd(kp.equity_usd, 2)} (${kp.ledger_trades_count} 笔)`, `Eq ${fmtUsd(kp.equity_usd, 2)} (${kp.ledger_trades_count})`)}
+                            <span className="mono">
+                              <PnlAmount
+                                value={
+                                  kp.total_net_pnl_usd ??
+                                  Number(kp.equity_usd) - Number(inst.allocated_capital_usd)
+                                }
+                              />
+                            </span>
                           </div>
-                        ) : (
                           <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>
-                            {t(`执行 ${inst.trades_count ?? 0} 笔 · 权益 ${fmtUsd(kp.equity_usd, 2)}`, `${inst.trades_count ?? 0} fills · Eq ${fmtUsd(kp.equity_usd, 2)}`)}
+                            {kp.open_positions_count > 0
+                              ? t(
+                                  `权益 ${fmtUsd(kp.equity_usd, 2)} · 持仓 ${kp.open_positions_count} 笔 · 已平 ${kp.ledger_trades_count} 笔`,
+                                  `Eq ${fmtUsd(kp.equity_usd, 2)} · ${kp.open_positions_count} open · ${kp.ledger_trades_count} closed`,
+                                )
+                              : t(
+                                  `权益 ${fmtUsd(kp.equity_usd, 2)} · 当前空仓 · 已平 ${kp.ledger_trades_count} 笔`,
+                                  `Eq ${fmtUsd(kp.equity_usd, 2)} · flat · ${kp.ledger_trades_count} closed`,
+                                )}
                           </div>
-                        )
+                        </>
                       ) : (
-                        <div className="muted">
-                          {t(`执行 ${inst.trades_count ?? '—'} 笔`, `${inst.trades_count ?? '—'} executions`)}
-                        </div>
+                        <>
+                          <span className="mono"><PnlAmount value={inst.realized_pnl_usd} /></span>
+                          {kp ? (
+                            <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>
+                              {t(`执行 ${inst.trades_count ?? 0} 笔 · 权益 ${fmtUsd(kp.equity_usd, 2)}`, `${inst.trades_count ?? 0} fills · Eq ${fmtUsd(kp.equity_usd, 2)}`)}
+                            </div>
+                          ) : (
+                            <div className="muted">
+                              {t(`执行 ${inst.trades_count ?? '—'} 笔`, `${inst.trades_count ?? '—'} executions`)}
+                            </div>
+                          )}
+                        </>
                       )}
                     </td>
                     <td>
@@ -382,6 +401,12 @@ export default function InstancesPage({
                           if (kp.ambiguous_quarantined) return <span className="tag tag-negative">{t('未知单隔离', 'Quarantined')}</span>;
                           if (kp.circuit_broken) return <span className="tag tag-negative">{t('回撤熔断', 'Breaker')}</span>;
                           if (!inst.enabled) return <span className="tag">{t('已停用', 'Stopped')}</span>;
+                          const openPosSummary =
+                            kp.execution_mode === 'paper' && kp.open_positions_count > 0
+                              ? isEn
+                                ? kp.open_position_summary_en
+                                : kp.open_position_summary_zh
+                              : null;
                           return (
                             <>
                               <span className={`tag ${inst.pause_new_orders ? 'tag-warning' : 'tag-positive'}`}>
@@ -391,6 +416,11 @@ export default function InstancesPage({
                                     ? t('模拟运行', 'Paper Running')
                                     : t('实盘运行', 'Live Running')}
                               </span>
+                              {openPosSummary ? (
+                                <span className="tag tag-cyan mono" style={{ marginLeft: 6 }}>
+                                  {openPosSummary}
+                                </span>
+                              ) : null}
                               <div className="muted mono" style={{ fontSize: 'var(--text-caption-2)', marginTop: 2 }}>
                                 {kp.latest_indicator_summary}
                               </div>
