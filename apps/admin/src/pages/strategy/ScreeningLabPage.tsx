@@ -1,5 +1,5 @@
 /**
- * 13 家族 6 关历史回测筛选实验室与 24 组 Binance 100U 前向模拟试跑控制台（Apple HIG 规范）。
+ * 36 家族 6 关历史回测筛选实验室与 24 组 Binance 100U 前向模拟试跑控制台（Apple HIG 规范）。
  */
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -129,8 +129,47 @@ interface ScreeningLabReport {
   leaderboard: CandidateScreeningResult[];
 }
 
-const FUNNEL_LABELS_ZH = [
-  '全部候选配置（13 个家族）',
+const ALL_LAB_FAMILIES: ReadonlyArray<{ key: string; labelZh: string; labelEn: string; round: number }> = [
+  { key: 'ema_trend', labelZh: 'EMA 趋势跟踪', labelEn: 'EMA Trend', round: 1 },
+  { key: 'donchian_breakout', labelZh: 'Donchian 突破', labelEn: 'Donchian Breakout', round: 1 },
+  { key: 'rsi_bollinger_revert', labelZh: 'RSI+布林带回归', labelEn: 'RSI + BB Revert', round: 1 },
+  { key: 'adx_regime_switch', labelZh: 'ADX 状态识别', labelEn: 'ADX Regime Switch', round: 1 },
+  { key: 'funding_momentum', labelZh: '资金费率 / 动量', labelEn: 'Funding / Momentum', round: 1 },
+  { key: 'cross_sectional_pair', labelZh: '跨币种强弱配对', labelEn: 'Cross-Asset Pair', round: 2 },
+  { key: 'squeeze_breakout', labelZh: '挤压突破', labelEn: 'Squeeze Breakout', round: 2 },
+  { key: 'supertrend_atr_1x', labelZh: 'Supertrend+ATR控仓', labelEn: 'Supertrend+ATR 1x', round: 2 },
+  { key: 'range_grid', labelZh: '区间网格', labelEn: 'Range Grid', round: 2 },
+  { key: 'signal1_oscillation_ladder', labelZh: '信号一：主力震荡铺单', labelEn: 'Signal 1: Oscillation Ladder', round: 3 },
+  { key: 'signal2_squeeze_trend', labelZh: '信号二：缩口爆发顺势', labelEn: 'Signal 2: Squeeze Trend', round: 3 },
+  { key: 'signal3_divergence_sniper', labelZh: '信号三：波段拐点狙击', labelEn: 'Signal 3: Divergence Sniper', round: 3 },
+  { key: 'supertrend_atr_half', labelZh: 'Supertrend+ATR 半仓(0.5x)', labelEn: 'Supertrend+ATR 0.5x', round: 3 },
+  { key: 'funding_extreme_revert', labelZh: '资金费率极值反转', labelEn: 'Funding Extreme Revert', round: 4 },
+  { key: 'mtf_resonance_4h_1h', labelZh: '多周期共振 4h+1h', labelEn: 'MTF Resonance 4h+1h', round: 4 },
+  { key: 'rolling_vwap_band', labelZh: '滚动 VWAP 通道', labelEn: 'Rolling VWAP Band', round: 4 },
+  { key: 'keltner_breakout', labelZh: 'Keltner 波动率突破', labelEn: 'Keltner Breakout', round: 4 },
+  { key: 'multi_asset_rotation', labelZh: '多币种动态轮动', labelEn: 'Multi-Asset Rotation', round: 4 },
+  { key: 'ichimoku_cloud', labelZh: '一目均衡表', labelEn: 'Ichimoku Cloud', round: 4 },
+  { key: 'macd_momentum_accel', labelZh: 'MACD 动能加速', labelEn: 'MACD Momentum Accel', round: 4 },
+  { key: 'bollinger_trend_breakout', labelZh: '布林带顺势突破', labelEn: 'Bollinger Trend Breakout', round: 4 },
+  { key: 'cci_extreme_revert', labelZh: 'CCI 极值回归', labelEn: 'CCI Extreme Revert', round: 4 },
+  { key: 'williams_r_reversal', labelZh: 'Williams %R 反转', labelEn: 'Williams %R Reversal', round: 4 },
+  { key: 'obv_volume_breakout', labelZh: 'OBV 量能突破', labelEn: 'OBV Volume Breakout', round: 4 },
+  { key: 'turtle_atr_breakout', labelZh: '海龟 ATR 突破', labelEn: 'Turtle ATR Breakout', round: 4 },
+  { key: 'chandelier_atr_trail', labelZh: '吊灯 ATR 顺势跟踪', labelEn: 'Chandelier ATR Trail', round: 5 },
+  { key: 'parabolic_sar_adx', labelZh: '抛物线 SAR + ADX 顺势', labelEn: 'Parabolic SAR + ADX', round: 5 },
+  { key: 'kama_adaptive_trend', labelZh: 'KAMA 考夫曼自适应均线', labelEn: 'KAMA Adaptive Trend', round: 5 },
+  { key: 'halftrend_atr', labelZh: 'HalfTrend 波段趋势', labelEn: 'HalfTrend ATR Swing', round: 5 },
+  { key: 'mfi_volume_revert', labelZh: 'MFI 资金流极值回归', labelEn: 'MFI Volume Revert', round: 5 },
+  { key: 'cmf_vwap_trend', labelZh: 'CMF 蔡金资金流顺势', labelEn: 'CMF VWAP Trend', round: 5 },
+  { key: 'zscore_mean_revert', labelZh: 'Z-Score 统计均值回归', labelEn: 'Z-Score Mean Revert', round: 5 },
+  { key: 'connors_rsi2_pullback', labelZh: 'RSI(2) 顺势极值回调', labelEn: 'RSI(2) Trend Pullback', round: 5 },
+  { key: 'aroon_trend_breakout', labelZh: 'Aroon 阿隆趋势爆发', labelEn: 'Aroon Trend Breakout', round: 5 },
+  { key: 'vortex_trend_cross', labelZh: 'Vortex 涡旋趋势交叉', labelEn: 'Vortex Trend Cross', round: 5 },
+  { key: 'funding_carry_trend', labelZh: '资金费率套息顺势共振', labelEn: 'Funding Carry Trend', round: 5 },
+];
+
+const FUNNEL_LABELS_ZH = (familyCount: number) => [
+  `全部候选配置（${familyCount} 个家族）`,
   '第 1 关：样本外扣费收益 > 0',
   '第 2 关：样本外回撤 ≤ 15% 且全周期 ≤ 25%',
   '第 3 关：全周期 ≥ 12 笔且样本外 ≥ 4 笔',
@@ -164,7 +203,11 @@ export default function ScreeningLabPage({
   const [labVenue, setLabVenue] = useState<'binance' | 'hyperliquid'>('binance');
   const [labDays, setLabDays] = useState('190');
   const [labFamily, setLabFamily] = useState<string>('all');
-  const [labScope, setLabScope] = useState<'all' | 'p6' | 'p5'>('all');
+  const [labScope, setLabScope] = useState<'all' | 'p6' | 'p5' | 'p4'>('all');
+  const [labSymbol, setLabSymbol] = useState<string>('ALL');
+  const [labTf, setLabTf] = useState<string>('ALL');
+  const [labSearch, setLabSearch] = useState('');
+  const [visibleLimit, setVisibleLimit] = useState(120);
 
   const [pineModal, setPineModal] = useState<{
     id: string;
@@ -367,15 +410,31 @@ export default function ScreeningLabPage({
     });
   }, [trials, tierFilter, symFilter]);
 
+  const familyOptions = useMemo(() => {
+    const merged = new Map<string, { key: string; labelZh: string }>();
+    for (const f of ALL_LAB_FAMILIES) merged.set(f.key, { key: f.key, labelZh: f.labelZh });
+    for (const s of report?.family_summaries ?? []) {
+      if (!merged.has(s.family)) merged.set(s.family, { key: s.family, labelZh: s.label_zh });
+    }
+    return Array.from(merged.values());
+  }, [report]);
+  const familyCount = familyOptions.length;
+
   const filteredLeaderboard = useMemo(() => {
     if (!report) return [];
+    const q = labSearch.trim().toLowerCase();
     return report.leaderboard.filter((r) => {
       if (labFamily !== 'all' && r.family !== labFamily) return false;
       if (labScope === 'p6' && !r.passed_all_six) return false;
       if (labScope === 'p5' && r.gates_passed < 5) return false;
+      if (labScope === 'p4' && r.gates_passed < 4) return false;
+      if (labSymbol === 'MULTI' && r.symbols.length <= 1) return false;
+      if (labSymbol !== 'ALL' && labSymbol !== 'MULTI' && !r.symbols.some((s) => s.startsWith(labSymbol))) return false;
+      if (labTf !== 'ALL' && r.timeframe !== labTf) return false;
+      if (q && !`${r.strategy_id} ${r.title_zh} ${r.param_summary_zh}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [report, labFamily, labScope]);
+  }, [report, labFamily, labScope, labSymbol, labTf, labSearch]);
 
   const maxFunnel = report?.funnel_counts[0] || 1;
   const topWinners = useMemo(
@@ -399,7 +458,7 @@ export default function ScreeningLabPage({
             className={tab === 'lab' ? 'btn btn-primary' : 'btn'}
             onClick={() => setTab('lab')}
           >
-            {t('13 家族 6 关回测筛选实验室', '13-Family 6-Gate Screening Lab')}
+            {t(`${familyCount} 家族 6 关回测筛选实验室`, `${familyCount}-Family 6-Gate Screening Lab`)}
           </button>
         </div>
         <button type="button" className="btn" onClick={() => void handleSyncNow()} disabled={syncing || loading}>
@@ -577,7 +636,7 @@ export default function ScreeningLabPage({
         <>
           <div className="panel">
             <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
-              <h3 className="panel-title">{t('13 家族 6 关回测筛选实验室（t 收盘算信号 · t+1 开盘成交）', '13-Family 6-Gate Screening Lab')}</h3>
+              <h3 className="panel-title">{t(`${familyCount} 家族 6 关回测筛选实验室（t 收盘算信号 · t+1 开盘成交）`, `${familyCount}-Family 6-Gate Screening Lab`)}</h3>
               <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                 <select value={labVenue} onChange={(e) => setLabVenue(e.target.value as 'binance' | 'hyperliquid')}>
                   <option value="binance">Binance USDT-M</option>
@@ -594,7 +653,7 @@ export default function ScreeningLabPage({
                 />
                 <span className="muted">{t('天', 'days')}</span>
                 <button type="button" className="btn btn-primary" onClick={() => void handleRunScreening()} disabled={runningLab}>
-                  {runningLab ? t('回测筛选计算中...', 'Screening...') : t('运行 13 家族 6 关回测', 'Run 13-Family Screening')}
+                  {runningLab ? t('回测筛选计算中...', 'Screening...') : t(`运行 ${familyCount} 家族 6 关回测`, `Run ${familyCount}-Family Screening`)}
                 </button>
               </div>
             </div>
@@ -602,7 +661,7 @@ export default function ScreeningLabPage({
             {report ? (
               <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {FUNNEL_LABELS_ZH.map((label, idx) => {
+                  {FUNNEL_LABELS_ZH(familyCount).map((label, idx) => {
                     const count = report.funnel_counts[idx] ?? 0;
                     const widthPct = Math.max(2, Math.round((count / maxFunnel) * 100));
                     return (
@@ -650,7 +709,7 @@ export default function ScreeningLabPage({
               </div>
             ) : (
               <div className="panel-body muted">
-                {t('尚未生成回测筛选报告，点击右上角「运行 13 家族 6 关回测」开始扫描。', 'Click Run to execute screening.')}
+                {t(`尚未生成回测筛选报告，点击右上角「运行 ${familyCount} 家族 6 关回测」开始扫描。`, 'Click Run to execute screening.')}
               </div>
             )}
           </div>
@@ -658,18 +717,38 @@ export default function ScreeningLabPage({
           {report && (
             <div className="panel">
               <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <select value={labFamily} onChange={(e) => setLabFamily(e.target.value)}>
-                    <option value="all">{t('全部 13 个家族', 'All 13 Families')}</option>
-                    {report.family_summaries.map((f) => (
-                      <option key={f.family} value={f.family}>{f.label_zh}</option>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  <select value={labFamily} onChange={(e) => setLabFamily(e.target.value)} aria-label="策略家族">
+                    <option value="all">{t(`全部 ${familyCount} 个家族`, `All ${familyCount} Families`)}</option>
+                    {familyOptions.map((f) => (
+                      <option key={f.key} value={f.key}>{f.labelZh}</option>
                     ))}
                   </select>
-                  <select value={labScope} onChange={(e) => setLabScope(e.target.value as 'all' | 'p6' | 'p5')}>
+                  <select value={labScope} onChange={(e) => setLabScope(e.target.value as 'all' | 'p6' | 'p5' | 'p4')}>
                     <option value="all">{t(`全部 (${report.total_candidates} 组)`, `All (${report.total_candidates})`)}</option>
                     <option value="p6">{t('仅 6 关全过', 'Passed All 6')}</option>
                     <option value="p5">{t('过 5 关及以上', 'Passed >= 5')}</option>
+                    <option value="p4">{t('过前 4 关及以上', 'Passed >= 4')}</option>
                   </select>
+                  <select value={labSymbol} onChange={(e) => setLabSymbol(e.target.value)}>
+                    <option value="ALL">{t('全部币种', 'All Symbols')}</option>
+                    <option value="BTC">BTC</option>
+                    <option value="ETH">ETH</option>
+                    <option value="SOL">SOL</option>
+                    <option value="MULTI">{t('多币种组合', 'Multi-Asset')}</option>
+                  </select>
+                  <select value={labTf} onChange={(e) => setLabTf(e.target.value)}>
+                    <option value="ALL">{t('全部周期', 'All TFs')}</option>
+                    <option value="1h">1h</option>
+                    <option value="4h">4h</option>
+                  </select>
+                  <input
+                    type="search"
+                    placeholder={t('搜索策略 ID / 参数...', 'Search ID / params...')}
+                    value={labSearch}
+                    onChange={(e) => setLabSearch(e.target.value)}
+                    style={{ width: 180 }}
+                  />
                 </div>
                 <span className="muted mono" style={{ fontSize: 12 }}>
                   {report.venue.toUpperCase()} · {report.lookback_days}d · {filteredLeaderboard.length} 组
@@ -692,7 +771,7 @@ export default function ScreeningLabPage({
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredLeaderboard.slice(0, 100).map((r) => (
+                    {filteredLeaderboard.slice(0, visibleLimit).map((r) => (
                       <tr key={r.strategy_id}>
                         <td>
                           <div className="mono" style={{ fontWeight: 600 }}>{r.strategy_id}</div>
@@ -722,6 +801,16 @@ export default function ScreeningLabPage({
                     ))}
                   </tbody>
                 </table>
+                {filteredLeaderboard.length > visibleLimit && (
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'center', padding: 12 }}>
+                    <button type="button" className="btn" onClick={() => setVisibleLimit((v) => v + 200)}>
+                      {t(`加载更多 (+200，剩余 ${filteredLeaderboard.length - visibleLimit} 组)`, `Load More (+200)`)}
+                    </button>
+                    <button type="button" className="btn" onClick={() => setVisibleLimit(filteredLeaderboard.length)}>
+                      {t(`显示全部 (${filteredLeaderboard.length} 组)`, `Show All`)}
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )}

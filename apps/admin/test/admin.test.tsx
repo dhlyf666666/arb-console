@@ -2471,8 +2471,8 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         </I18nProvider>
       );
 
-      fireEvent.click(screen.getByRole('button', { name: /13 家族 6 关回测筛选实验室/ }));
-      fireEvent.click(screen.getByRole('button', { name: /运行 13 家族 6 关回测/ }));
+      fireEvent.click(screen.getByRole('button', { name: /36 家族 6 关回测筛选实验室/ }));
+      fireEvent.click(screen.getByRole('button', { name: /运行 36 家族 6 关回测/ }));
 
       await waitFor(() => {
         const req = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/run-screening'));
@@ -2505,6 +2505,21 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       await waitFor(() => {
         expect(container.textContent).toContain('ETH_4h_sig1_142');
         expect(container.textContent).toContain('213 组');
+        const famSelect = container.querySelector('select[aria-label="策略家族"]');
+        expect(famSelect).not.toBeNull();
+        expect(famSelect!.querySelectorAll('option').length).toBe(37);
+        for (const label of [
+          '资金费率极值反转',
+          '多周期共振 4h+1h',
+          '滚动 VWAP 通道',
+          '一目均衡表',
+          '海龟 ATR 突破',
+          'KAMA 考夫曼自适应均线',
+          'RSI(2) 顺势极值回调',
+          '资金费率套息顺势共振',
+        ]) {
+          expect(famSelect!.textContent).toContain(label);
+        }
       });
       expect(toasts.some((item) => item.isError)).toBe(false);
       unmount();
