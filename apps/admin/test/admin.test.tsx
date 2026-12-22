@@ -2380,7 +2380,38 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       split_timestamp_ms: 1695000000000,
       total_candidates: 213,
       funnel_counts: [213, 115, 76, 60, 47, 21, 17],
-      family_summaries: [],
+      family_summaries: [
+        {
+          family: 'ema_trend',
+          label_zh: 'EMA 趋势跟踪',
+          round: 1,
+          tested_count: 28,
+          passed_first_four: 2,
+          passed_all_six: 0,
+          median_is_return_pct: '8.42',
+          median_oos_return_pct: '18.53',
+        },
+        {
+          family: 'signal1_oscillation_ladder',
+          label_zh: '信号一：主力震荡铺单',
+          round: 3,
+          tested_count: 18,
+          passed_first_four: 10,
+          passed_all_six: 5,
+          median_is_return_pct: '4.10',
+          median_oos_return_pct: '6.25',
+        },
+        {
+          family: 'donchian_breakout',
+          label_zh: 'Donchian 突破',
+          round: 1,
+          tested_count: 25,
+          passed_first_four: 9,
+          passed_all_six: 2,
+          median_is_return_pct: '-6.11',
+          median_oos_return_pct: '1.64',
+        },
+      ],
       leaderboard: [
         {
           strategy_id: 'ETH_4h_sig1_142',
@@ -2520,7 +2551,24 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         ]) {
           expect(famSelect!.textContent).toContain(label);
         }
+        // 默认按「6 关全过 ↓」排序：信号一(5) -> Donchian(2) -> EMA(0)
+        const familyRows = Array.from(container.querySelectorAll('table')[0].querySelectorAll('tbody tr'));
+        expect(familyRows.map((tr) => tr.querySelector('td')?.textContent)).toEqual([
+          '信号一：主力震荡铺单',
+          'Donchian 突破',
+          'EMA 趋势跟踪',
+        ]);
       });
+
+      // 点击「IS 收益中位数」表头应切为降序：EMA(8.42%) -> 信号一(4.10%) -> Donchian(-6.11%)
+      fireEvent.click(screen.getByRole('button', { name: /IS 收益中位数/ }));
+      const resortedRows = Array.from(container.querySelectorAll('table')[0].querySelectorAll('tbody tr'));
+      expect(resortedRows.map((tr) => tr.querySelector('td')?.textContent)).toEqual([
+        'EMA 趋势跟踪',
+        '信号一：主力震荡铺单',
+        'Donchian 突破',
+      ]);
+      expect(screen.getByRole('columnheader', { name: /IS 收益中位数/ }).getAttribute('aria-sort')).toBe('descending');
       expect(toasts.some((item) => item.isError)).toBe(false);
       unmount();
     } finally {

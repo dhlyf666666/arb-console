@@ -168,6 +168,67 @@ const ALL_LAB_FAMILIES: ReadonlyArray<{ key: string; labelZh: string; labelEn: s
   { key: 'funding_carry_trend', labelZh: '资金费率套息顺势共振', labelEn: 'Funding Carry Trend', round: 5 },
 ];
 
+type SortDir = 'asc' | 'desc';
+type FamilySortKey = 'label_zh' | 'round' | 'tested_count' | 'passed_first_four' | 'passed_all_six' | 'median_is_return_pct' | 'median_oos_return_pct';
+type LeaderSortKey = 'strategy_id' | 'is_return_pct' | 'oos_return_pct' | 'oos_sharpe' | 'win_share' | 'oos_dd' | 'full_trades' | 'gates_passed';
+type TrialSortKey = 'tier' | 'equity' | 'drawdown' | 'trades';
+
+function compareNullableNum(a: number | null, b: number | null, dir: SortDir): number {
+  const av = a !== null && Number.isFinite(a) ? a : null;
+  const bv = b !== null && Number.isFinite(b) ? b : null;
+  if (av === null && bv === null) return 0;
+  if (av === null) return 1;
+  if (bv === null) return -1;
+  return dir === 'asc' ? av - bv : bv - av;
+}
+
+function tierRank(tier: string): number {
+  if (tier === 'passed_6_gates') return 0;
+  if (tier === 'passed_5_gates') return 1;
+  return 2;
+}
+
+function SortableTh<K extends string>({
+  label,
+  sortKey,
+  activeKey,
+  dir,
+  onSort,
+}: {
+  label: string;
+  sortKey: K;
+  activeKey: K;
+  dir: SortDir;
+  onSort: (k: K) => void;
+}): React.ReactElement {
+  const active = activeKey === sortKey;
+  const ariaSort = active ? (dir === 'asc' ? 'ascending' : 'descending') : 'none';
+  return (
+    <th aria-sort={ariaSort}>
+      <button
+        type="button"
+        onClick={() => onSort(sortKey)}
+        style={{
+          all: 'unset',
+          cursor: 'pointer',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 4,
+          font: 'inherit',
+          color: active ? 'var(--label)' : 'inherit',
+          fontWeight: active ? 600 : 'inherit',
+          whiteSpace: 'nowrap',
+        }}
+      >
+        <span>{label}</span>
+        <span aria-hidden="true" style={{ fontSize: 11, opacity: active ? 1 : 0.4 }}>
+          {active ? (dir === 'asc' ? '↑' : '↓') : '↕'}
+        </span>
+      </button>
+    </th>
+  );
+}
+
 const FUNNEL_LABELS_ZH = (familyCount: number) => [
   `全部候选配置（${familyCount} 个家族）`,
   '第 1 关：样本外扣费收益 > 0',
@@ -208,6 +269,17 @@ export default function ScreeningLabPage({
   const [labTf, setLabTf] = useState<string>('ALL');
   const [labSearch, setLabSearch] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(120);
+
+  const [familySort, setFamilySort] = useState<{ key: FamilySortKey; dir: SortDir }>({ key: 'passed_all_six', dir: 'desc' });
+  const [leaderSort, setLeaderSort] = useState<{ key: LeaderSortKey; dir: SortDir }>({ key: 'gates_passed', dir: 'desc' });
+  const [trialSort, setTrialSort] = useState<{ key: TrialSortKey; dir: SortDir }>({ key: 'tier', dir: 'asc' });
+
+  const toggleFamilySort = (key: FamilySortKey) =>
+    setFamilySort((prev) => (prev.key === key ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'round' || key === 'label_zh' ? 'asc' : 'desc' }));
+  const toggleLeaderSort = (key: LeaderSortKey) =>
+    setLeaderSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'strategy_id' || key === 'oos_dd' ? 'asc' : 'desc' }));
+  const toggleTrialSort = (key: TrialSortKey) =>
+    setTrialSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'desc' ? 'asc' : 'desc' } : { key, dir: key === 'tier' ? 'asc' : 'desc' }));
 
   const [pineModal, setPineModal] = useState<{
     id: string;
@@ -399,7 +471,7 @@ export default function ScreeningLabPage({
   };
 
   const filteredTrials = useMemo(() => {
-    return trials.filter((row) => {
+    const list = trials.filter((row) => {
       if (tierFilter === 't6' && row.gate_tier !== 'passed_6_gates') return false;
       if (tierFilter === 't5' && row.gate_tier !== 'passed_5_gates') return false;
       if (tierFilter === 'open' && row.positions.length === 0) return false;
@@ -408,7 +480,39 @@ export default function ScreeningLabPage({
       if (symFilter !== 'ALL' && !row.symbols.some((s) => s.startsWith(symFilter))) return false;
       return true;
     });
-  }, [trials, tierFilter, symFilter]);
+    const mult = trialSort.dir === 'asc' ? 1 : -1;
+    return list.sort((a, b) => {
+      if (trialSort.key === 'equity') return compareNullableNum(Number(a.equity_usd), Number(b.equity_usd), trialSort.dir);
+      if (trialSort.key === 'drawdown') return compareNullableNum(Number(a.current_drawdown_pct), Number(b.current_drawdown_pct), trialSort.dir);
+      if (trialSort.key === 'trades') return (a.trades_count - b.trades_count) * mult;
+      const tierDiff = (tierRank(a.gate_tier) - tierRank(b.gate_tier)) * mult;
+      if (tierDiff !== 0) return tierDiff;
+      return (Number(b.equity_usd) - Number(a.equity_usd)) || a.strategy_id.localeCompare(b.strategy_id);
+    });
+  }, [trials, tierFilter, symFilter, trialSort]);
+
+  const sortedFamilySummaries = useMemo(() => {
+    const rows = [...(report?.family_summaries ?? [])];
+    const mult = familySort.dir === 'asc' ? 1 : -1;
+    return rows.sort((a, b) => {
+      let diff = 0;
+      if (familySort.key === 'label_zh') diff = a.label_zh.localeCompare(b.label_zh, 'zh-CN') * mult;
+      else if (familySort.key === 'round') diff = (a.round - b.round) * mult;
+      else if (familySort.key === 'tested_count') diff = (a.tested_count - b.tested_count) * mult;
+      else if (familySort.key === 'passed_first_four') diff = (a.passed_first_four - b.passed_first_four) * mult;
+      else if (familySort.key === 'passed_all_six') diff = (a.passed_all_six - b.passed_all_six) * mult;
+      else if (familySort.key === 'median_is_return_pct') diff = compareNullableNum(Number(a.median_is_return_pct), Number(b.median_is_return_pct), familySort.dir);
+      else if (familySort.key === 'median_oos_return_pct') diff = compareNullableNum(Number(a.median_oos_return_pct), Number(b.median_oos_return_pct), familySort.dir);
+      if (diff !== 0) return diff;
+      return (
+        (b.passed_all_six - a.passed_all_six)
+        || (b.passed_first_four - a.passed_first_four)
+        || (Number(b.median_oos_return_pct) - Number(a.median_oos_return_pct))
+        || (Number(b.median_is_return_pct) - Number(a.median_is_return_pct))
+        || (a.round - b.round)
+      );
+    });
+  }, [report, familySort]);
 
   const familyOptions = useMemo(() => {
     const merged = new Map<string, { key: string; labelZh: string }>();
@@ -423,7 +527,7 @@ export default function ScreeningLabPage({
   const filteredLeaderboard = useMemo(() => {
     if (!report) return [];
     const q = labSearch.trim().toLowerCase();
-    return report.leaderboard.filter((r) => {
+    const list = report.leaderboard.filter((r) => {
       if (labFamily !== 'all' && r.family !== labFamily) return false;
       if (labScope === 'p6' && !r.passed_all_six) return false;
       if (labScope === 'p5' && r.gates_passed < 5) return false;
@@ -434,7 +538,21 @@ export default function ScreeningLabPage({
       if (q && !`${r.strategy_id} ${r.title_zh} ${r.param_summary_zh}`.toLowerCase().includes(q)) return false;
       return true;
     });
-  }, [report, labFamily, labScope, labSymbol, labTf, labSearch]);
+    const mult = leaderSort.dir === 'asc' ? 1 : -1;
+    return list.sort((a, b) => {
+      let diff = 0;
+      if (leaderSort.key === 'strategy_id') diff = a.strategy_id.localeCompare(b.strategy_id) * mult;
+      else if (leaderSort.key === 'is_return_pct') diff = compareNullableNum(Number(a.is_return_pct), Number(b.is_return_pct), leaderSort.dir);
+      else if (leaderSort.key === 'oos_return_pct') diff = compareNullableNum(Number(a.oos_return_pct), Number(b.oos_return_pct), leaderSort.dir);
+      else if (leaderSort.key === 'oos_sharpe') diff = compareNullableNum(Number(a.oos_sharpe), Number(b.oos_sharpe), leaderSort.dir);
+      else if (leaderSort.key === 'win_share') diff = compareNullableNum(a.oos_max_single_win_share_pct ? Number(a.oos_max_single_win_share_pct) : null, b.oos_max_single_win_share_pct ? Number(b.oos_max_single_win_share_pct) : null, leaderSort.dir);
+      else if (leaderSort.key === 'oos_dd') diff = compareNullableNum(Number(a.oos_max_drawdown_pct), Number(b.oos_max_drawdown_pct), leaderSort.dir);
+      else if (leaderSort.key === 'full_trades') diff = (a.full_trades - b.full_trades) * mult;
+      else if (leaderSort.key === 'gates_passed') diff = (a.gates_passed - b.gates_passed) * mult;
+      if (diff !== 0) return diff;
+      return (b.gates_passed - a.gates_passed) || (Number(b.oos_sharpe) - Number(a.oos_sharpe)) || (Number(b.oos_return_pct) - Number(a.oos_return_pct));
+    });
+  }, [report, labFamily, labScope, labSymbol, labTf, labSearch, leaderSort]);
 
   const maxFunnel = report?.funnel_counts[0] || 1;
   const topWinners = useMemo(
@@ -530,13 +648,13 @@ export default function ScreeningLabPage({
               <table>
                 <thead>
                   <tr>
-                    <th>{t('策略 ID / 分组', 'Strategy')}</th>
+                    <SortableTh label={t('策略 ID / 分组', 'Strategy')} sortKey="tier" activeKey={trialSort.key} dir={trialSort.dir} onSort={toggleTrialSort} />
                     <th>{t('币种 / 周期', 'Symbol / TF')}</th>
                     <th>{t('精确参数与实时指标', 'Params & Live Indicators')}</th>
                     <th>{t('虚拟持仓', 'Open Position')}</th>
-                    <th>{t('权益 (100U)', 'Equity')}</th>
-                    <th>{t('回撤 / 15%熔断', 'Drawdown')}</th>
-                    <th>{t('成交 / 费率 / 资金费', 'Trades / Fees / Fund')}</th>
+                    <SortableTh label={t('权益 (100U)', 'Equity')} sortKey="equity" activeKey={trialSort.key} dir={trialSort.dir} onSort={toggleTrialSort} />
+                    <SortableTh label={t('回撤 / 15%熔断', 'Drawdown')} sortKey="drawdown" activeKey={trialSort.key} dir={trialSort.dir} onSort={toggleTrialSort} />
+                    <SortableTh label={t('成交 / 费率 / 资金费', 'Trades / Fees / Fund')} sortKey="trades" activeKey={trialSort.key} dir={trialSort.dir} onSort={toggleTrialSort} />
                     <th>{t('操作', 'Actions')}</th>
                   </tr>
                 </thead>
@@ -682,25 +800,25 @@ export default function ScreeningLabPage({
                   <table>
                     <thead>
                       <tr>
-                        <th>{t('策略家族', 'Family')}</th>
-                        <th>{t('轮次', 'Round')}</th>
-                        <th>{t('测试组数', 'Tested')}</th>
-                        <th>{t('过前 4 关', 'First 4')}</th>
-                        <th>{t('6 关全过', 'All 6')}</th>
-                        <th>{t('IS 收益中位数', 'IS Median')}</th>
-                        <th>{t('OOS 收益中位数', 'OOS Median')}</th>
+                        <SortableTh label={t('策略家族', 'Family')} sortKey="label_zh" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                        <SortableTh label={t('轮次', 'Round')} sortKey="round" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                        <SortableTh label={t('测试组数', 'Tested')} sortKey="tested_count" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                        <SortableTh label={t('过前 4 关', 'First 4')} sortKey="passed_first_four" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                        <SortableTh label={t('6 关全过', 'All 6')} sortKey="passed_all_six" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                        <SortableTh label={t('IS 收益中位数', 'IS Median')} sortKey="median_is_return_pct" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
+                        <SortableTh label={t('OOS 收益中位数', 'OOS Median')} sortKey="median_oos_return_pct" activeKey={familySort.key} dir={familySort.dir} onSort={toggleFamilySort} />
                       </tr>
                     </thead>
                     <tbody>
-                      {report.family_summaries.map((f) => (
+                      {sortedFamilySummaries.map((f) => (
                         <tr key={f.family}>
                           <td>{f.label_zh}</td>
                           <td className="mono">R{f.round}</td>
                           <td className="mono">{f.tested_count}</td>
                           <td className="mono">{f.passed_first_four}</td>
                           <td className="mono" style={{ fontWeight: f.passed_all_six > 0 ? 700 : 400 }}>{f.passed_all_six}</td>
-                          <td className="mono">{f.median_is_return_pct}%</td>
-                          <td className="mono">{f.median_oos_return_pct}%</td>
+                          <td className={`mono ${Number(f.median_is_return_pct) >= 0 ? 'pos' : 'neg'}`}>{f.median_is_return_pct}%</td>
+                          <td className={`mono ${Number(f.median_oos_return_pct) >= 0 ? 'pos' : 'neg'}`}>{f.median_oos_return_pct}%</td>
                         </tr>
                       ))}
                     </tbody>
@@ -758,15 +876,15 @@ export default function ScreeningLabPage({
                 <table>
                   <thead>
                     <tr>
-                      <th>{t('策略', 'Strategy')}</th>
+                      <SortableTh label={t('策略', 'Strategy')} sortKey="strategy_id" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
                       <th>{t('币种 / 周期', 'Symbol / TF')}</th>
-                      <th>IS %</th>
-                      <th>OOS %</th>
-                      <th>OOS {t('夏普', 'Sharpe')}</th>
-                      <th>{t('单笔占比', 'Max Win%')}</th>
-                      <th>OOS {t('回撤', 'DD%')}</th>
-                      <th>{t('笔数', 'Trades')}</th>
-                      <th>{t('6 关状态', '6 Gates')}</th>
+                      <SortableTh label="IS %" sortKey="is_return_pct" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                      <SortableTh label="OOS %" sortKey="oos_return_pct" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                      <SortableTh label={`OOS ${t('夏普', 'Sharpe')}`} sortKey="oos_sharpe" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                      <SortableTh label={t('单笔占比', 'Max Win%')} sortKey="win_share" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                      <SortableTh label={`OOS ${t('回撤', 'DD%')}`} sortKey="oos_dd" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                      <SortableTh label={t('笔数', 'Trades')} sortKey="full_trades" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
+                      <SortableTh label={t('6 关状态', '6 Gates')} sortKey="gates_passed" activeKey={leaderSort.key} dir={leaderSort.dir} onSort={toggleLeaderSort} />
                       <th>{t('操作', 'Actions')}</th>
                     </tr>
                   </thead>
