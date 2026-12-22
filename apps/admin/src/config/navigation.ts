@@ -126,9 +126,9 @@ export const ADMIN_MENU_GROUPS: readonly NavGroupDefinition[] = [
       {
         view: 'adm-screening-lab',
         groupId: 'sgrp-strategies',
-        zh: ['回测筛选与试跑', '36 家族 6 关历史回测筛选实验室与 24+ 组 Binance 100U 前向模拟盘试跑。'],
-        en: ['Screening Lab & Trials', '36-family 6-gate screening lab and 24+ Binance 100U forward paper trials.'],
-        terms: '回测筛选 6关 模拟试跑 36家族 24组 Supertrend 信号一 海龟 一目均衡表 VWAP KAMA 多周期共振 Binance screening lab pine',
+        zh: ['K线信号策略', '36 家族技术指标 6 关回测筛选、模拟试跑与实盘自动交易。'],
+        en: ['Kline Signal Strategies', '36-family indicator 6-gate screening, paper trials and live auto-trading.'],
+        terms: 'K线信号策略 指标策略 趋势策略 实盘信号 上实盘 回测筛选 6关 模拟试跑 36家族 24组 Supertrend 信号一 海龟 一目均衡表 VWAP KAMA 多周期共振 TradingView Pine kline signal live',
       },
       {
         view: 'adm-opportunities',

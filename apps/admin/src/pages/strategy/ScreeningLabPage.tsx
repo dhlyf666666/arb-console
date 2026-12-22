@@ -19,6 +19,22 @@ interface TrialVirtualPosition {
   unrealized_pnl_usd: string;
 }
 
+interface KlineLiveOrderRecord {
+  timestamp_ms: number;
+  client_order_id: string;
+  exchange_order_id?: string | null;
+  symbol: string;
+  side: string;
+  reduce_only: boolean;
+  requested_qty: string;
+  filled_qty: string;
+  avg_fill_price: string;
+  fee_usd: string;
+  certainty: string;
+  reason: string;
+  error?: string | null;
+}
+
 interface TrialTradeRecord {
   trade_id: string;
   symbol: string;
@@ -30,6 +46,7 @@ interface TrialTradeRecord {
   fee_usd: string;
   closed_at_ms: number;
   exit_reason: string;
+  exchange_order_id?: string | null;
 }
 
 interface KlineTrialLedgerView {
@@ -40,6 +57,12 @@ interface KlineTrialLedgerView {
   symbols: string[];
   timeframe: string;
   gate_tier: string;
+  execution_mode?: 'paper' | 'live';
+  account_id?: string | null;
+  account_label?: string | null;
+  ambiguous_quarantined?: boolean;
+  last_live_error?: string | null;
+  recent_live_orders?: KlineLiveOrderRecord[];
   enabled: boolean;
   circuit_broken: boolean;
   circuit_break_reason?: string | null;
@@ -60,6 +83,41 @@ interface KlineTrialLedgerView {
   param_summary_zh: string;
   positions: TrialVirtualPosition[];
   recent_trades: TrialTradeRecord[];
+  candidate?: Record<string, unknown>;
+}
+
+interface KlineLivePortfolioSummary {
+  total_strategies: number;
+  active_count: number;
+  open_positions_count: number;
+  circuit_broken_count: number;
+  quarantined_count: number;
+  total_initial_usd: string;
+  total_equity_usd: string;
+  total_net_pnl_usd: string;
+  total_fees_usd: string;
+  total_funding_net_usd: string;
+}
+
+interface KlineEligibleAccountView {
+  account_id: string;
+  label: string;
+  exchange: string;
+  environment: string;
+  enabled: boolean;
+  has_credentials: boolean;
+  withdraw_permission_warning: boolean;
+  perp_taker_bps: string;
+  eligible: boolean;
+  ineligible_reason?: string | null;
+}
+
+function fmtTf(tf: string): string {
+  const low = tf.toLowerCase();
+  if (low === 'h1') return '1h';
+  if (low === 'h4') return '4h';
+  if (low === 'm15') return '15m';
+  return tf;
 }
 
 interface KlineTrialPortfolioSummary {
@@ -137,14 +195,14 @@ const ALL_LAB_FAMILIES: ReadonlyArray<{ key: string; labelZh: string; labelEn: s
   { key: 'funding_momentum', labelZh: '资金费率 / 动量', labelEn: 'Funding / Momentum', round: 1 },
   { key: 'cross_sectional_pair', labelZh: '跨币种强弱配对', labelEn: 'Cross-Asset Pair', round: 2 },
   { key: 'squeeze_breakout', labelZh: '挤压突破', labelEn: 'Squeeze Breakout', round: 2 },
-  { key: 'supertrend_atr_1x', labelZh: 'Supertrend+ATR控仓', labelEn: 'Supertrend+ATR 1x', round: 2 },
+  { key: 'supertrend_atr1x', labelZh: 'Supertrend+ATR控仓', labelEn: 'Supertrend+ATR 1x', round: 2 },
   { key: 'range_grid', labelZh: '区间网格', labelEn: 'Range Grid', round: 2 },
   { key: 'signal1_oscillation_ladder', labelZh: '信号一：主力震荡铺单', labelEn: 'Signal 1: Oscillation Ladder', round: 3 },
   { key: 'signal2_squeeze_trend', labelZh: '信号二：缩口爆发顺势', labelEn: 'Signal 2: Squeeze Trend', round: 3 },
   { key: 'signal3_divergence_sniper', labelZh: '信号三：波段拐点狙击', labelEn: 'Signal 3: Divergence Sniper', round: 3 },
   { key: 'supertrend_atr_half', labelZh: 'Supertrend+ATR 半仓(0.5x)', labelEn: 'Supertrend+ATR 0.5x', round: 3 },
   { key: 'funding_extreme_revert', labelZh: '资金费率极值反转', labelEn: 'Funding Extreme Revert', round: 4 },
-  { key: 'mtf_resonance_4h_1h', labelZh: '多周期共振 4h+1h', labelEn: 'MTF Resonance 4h+1h', round: 4 },
+  { key: 'mtf_resonance4h1h', labelZh: '多周期共振 4h+1h', labelEn: 'MTF Resonance 4h+1h', round: 4 },
   { key: 'rolling_vwap_band', labelZh: '滚动 VWAP 通道', labelEn: 'Rolling VWAP Band', round: 4 },
   { key: 'keltner_breakout', labelZh: 'Keltner 波动率突破', labelEn: 'Keltner Breakout', round: 4 },
   { key: 'multi_asset_rotation', labelZh: '多币种动态轮动', labelEn: 'Multi-Asset Rotation', round: 4 },
@@ -158,10 +216,10 @@ const ALL_LAB_FAMILIES: ReadonlyArray<{ key: string; labelZh: string; labelEn: s
   { key: 'chandelier_atr_trail', labelZh: '吊灯 ATR 顺势跟踪', labelEn: 'Chandelier ATR Trail', round: 5 },
   { key: 'parabolic_sar_adx', labelZh: '抛物线 SAR + ADX 顺势', labelEn: 'Parabolic SAR + ADX', round: 5 },
   { key: 'kama_adaptive_trend', labelZh: 'KAMA 考夫曼自适应均线', labelEn: 'KAMA Adaptive Trend', round: 5 },
-  { key: 'halftrend_atr', labelZh: 'HalfTrend 波段趋势', labelEn: 'HalfTrend ATR Swing', round: 5 },
+  { key: 'half_trend_atr', labelZh: 'HalfTrend 波段趋势', labelEn: 'HalfTrend ATR Swing', round: 5 },
   { key: 'mfi_volume_revert', labelZh: 'MFI 资金流极值回归', labelEn: 'MFI Volume Revert', round: 5 },
   { key: 'cmf_vwap_trend', labelZh: 'CMF 蔡金资金流顺势', labelEn: 'CMF VWAP Trend', round: 5 },
-  { key: 'zscore_mean_revert', labelZh: 'Z-Score 统计均值回归', labelEn: 'Z-Score Mean Revert', round: 5 },
+  { key: 'z_score_mean_revert', labelZh: 'Z-Score 统计均值回归', labelEn: 'Z-Score Mean Revert', round: 5 },
   { key: 'connors_rsi2_pullback', labelZh: 'RSI(2) 顺势极值回调', labelEn: 'RSI(2) Trend Pullback', round: 5 },
   { key: 'aroon_trend_breakout', labelZh: 'Aroon 阿隆趋势爆发', labelEn: 'Aroon Trend Breakout', round: 5 },
   { key: 'vortex_trend_cross', labelZh: 'Vortex 涡旋趋势交叉', labelEn: 'Vortex Trend Cross', round: 5 },
@@ -249,14 +307,32 @@ export default function ScreeningLabPage({
   onRequestConfirm: (opts: Omit<ConfirmDialogState, 'open'>) => Promise<boolean>;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [tab, setTab] = useState<'trials' | 'lab'>('trials');
+  const [tab, setTab] = useState<'live' | 'trials' | 'lab'>('trials');
   const [loading, setLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [runningLab, setRunningLab] = useState(false);
+  const [deployingLive, setDeployingLive] = useState(false);
 
   const [summary, setSummary] = useState<KlineTrialPortfolioSummary | null>(null);
   const [trials, setTrials] = useState<KlineTrialLedgerView[]>([]);
+  const [liveSummary, setLiveSummary] = useState<KlineLivePortfolioSummary | null>(null);
+  const [liveLedgers, setLiveLedgers] = useState<KlineTrialLedgerView[]>([]);
+  const [eligibleAccounts, setEligibleAccounts] = useState<KlineEligibleAccountView[]>([]);
   const [report, setReport] = useState<ScreeningLabReport | null>(null);
+
+  const [deployTarget, setDeployTarget] = useState<{
+    strategy_id: string;
+    title_zh: string;
+    family: string;
+    symbols: string[];
+    timeframe: string;
+    param_summary_zh: string;
+    candidate: Record<string, unknown>;
+  } | null>(null);
+  const [deployAccountId, setDeployAccountId] = useState('');
+  const [deployCapital, setDeployCapital] = useState('100');
+  const [deployCbPct, setDeployCbPct] = useState('15');
+  const [deployEnableNow, setDeployEnableNow] = useState(true);
 
   const [tierFilter, setTierFilter] = useState<'all' | 't6' | 't5' | 'open' | 'cb'>('all');
   const [symFilter, setSymFilter] = useState<string>('ALL');
@@ -287,6 +363,7 @@ export default function ScreeningLabPage({
     summary: string;
     code: string;
     trades: TrialTradeRecord[];
+    liveOrders: KlineLiveOrderRecord[];
   } | null>(null);
 
   const fetchOverview = useCallback(async () => {
@@ -296,11 +373,17 @@ export default function ScreeningLabPage({
         ok: boolean;
         summary?: KlineTrialPortfolioSummary;
         trials?: KlineTrialLedgerView[];
+        live_summary?: KlineLivePortfolioSummary;
+        live_ledgers?: KlineTrialLedgerView[];
+        eligible_accounts?: KlineEligibleAccountView[];
         latest_report?: ScreeningLabReport | null;
       }>(apiConfig, '/api/admin/kline-lab/overview');
       if (res.ok) {
         setSummary(res.summary ?? null);
         setTrials(res.trials ?? []);
+        setLiveSummary(res.live_summary ?? null);
+        setLiveLedgers(res.live_ledgers ?? []);
+        setEligibleAccounts(res.eligible_accounts ?? []);
         if (res.latest_report) setReport(res.latest_report);
       }
     } catch (err) {
@@ -388,15 +471,15 @@ export default function ScreeningLabPage({
 
   const handleToggleTrial = async (row: KlineTrialLedgerView) => {
     const nextEnabled = !row.enabled;
-    const resetCb = row.circuit_broken && nextEnabled;
-    if (resetCb) {
+    const resetCb = Boolean(row.circuit_broken && nextEnabled);
+    const clearQ = Boolean(row.ambiguous_quarantined && nextEnabled);
+    if (resetCb || clearQ) {
       const ok = await onRequestConfirm({
-        title: t('重置回撤熔断并恢复模拟试跑', 'Reset Drawdown Circuit Breaker'),
-        message: t(
-          `确认重置 ${row.strategy_id} 的 15% 回撤熔断锁并重新启用吗？`,
-          `Reset 15% drawdown breaker and resume ${row.strategy_id}?`
-        ),
-        confirmLabel: t('确认重置并启用', 'Reset & Resume'),
+        title: clearQ ? t('解除未知单隔离并恢复实盘', 'Clear Ambiguous Quarantine') : t('重置回撤熔断并恢复运行', 'Reset Drawdown Circuit Breaker'),
+        message: clearQ
+          ? t(`请先在交易所核对 ${row.strategy_id} 真实持仓，确认解除隔离并启用吗？`, `Clear quarantine and resume ${row.strategy_id}?`)
+          : t(`确认重置 ${row.strategy_id} 的回撤熔断锁并重新启用吗？`, `Reset drawdown breaker and resume ${row.strategy_id}?`),
+        confirmLabel: t('确认恢复', 'Confirm Resume'),
         danger: true,
       });
       if (!ok) return;
@@ -404,7 +487,7 @@ export default function ScreeningLabPage({
     try {
       await adminApiFetch(apiConfig, `/api/admin/kline-lab/trials/${encodeURIComponent(row.strategy_id)}/toggle`, {
         method: 'POST',
-        body: JSON.stringify({ enabled: nextEnabled, reset_circuit_breaker: resetCb }),
+        body: JSON.stringify({ enabled: nextEnabled, reset_circuit_breaker: resetCb, clear_ambiguous_quarantine: clearQ }),
       });
       await fetchOverview();
       onToast(nextEnabled ? t(`已启用 ${row.strategy_id}`, `Resumed ${row.strategy_id}`) : t(`已暂停 ${row.strategy_id}`, `Paused ${row.strategy_id}`));
@@ -414,10 +497,13 @@ export default function ScreeningLabPage({
   };
 
   const handleCloseTrial = async (row: KlineTrialLedgerView) => {
+    const isLive = row.execution_mode === 'live';
     const ok = await onRequestConfirm({
-      title: t('手动平掉模拟持仓', 'Close Virtual Positions'),
-      message: t(`确认立即以最新价平掉 ${row.strategy_id} 的全部虚拟持仓吗？`, `Close all virtual positions for ${row.strategy_id}?`),
-      confirmLabel: t('确认平仓', 'Close Now'),
+      title: isLive ? t('确认实盘市价平仓 (reduceOnly)', 'Close Live Position') : t('手动平掉模拟持仓', 'Close Virtual Positions'),
+      message: isLive
+        ? t(`将立即向 ${row.venue.toUpperCase()} 账户 ${row.account_label ?? row.account_id ?? ''} 发送只减仓市价平仓指令！`, `Send reduceOnly market close for ${row.strategy_id}?`)
+        : t(`确认立即以最新价平掉 ${row.strategy_id} 的全部虚拟持仓吗？`, `Close all virtual positions for ${row.strategy_id}?`),
+      confirmLabel: isLive ? t('确认实盘平仓', 'Close Live Now') : t('确认平仓', 'Close Now'),
       danger: true,
     });
     if (!ok) return;
@@ -426,13 +512,88 @@ export default function ScreeningLabPage({
         method: 'POST',
       });
       await fetchOverview();
-      onToast(t(`已平掉 ${row.strategy_id} 模拟持仓`, `Closed ${row.strategy_id}`));
+      onToast(isLive ? t(`已发起实盘平仓 ${row.strategy_id}`, `Closed live ${row.strategy_id}`) : t(`已平掉 ${row.strategy_id} 模拟持仓`, `Closed ${row.strategy_id}`));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
     }
   };
 
-  const handleOpenPine = async (strategyId: string, trades: TrialTradeRecord[] = []) => {
+  const handleDeleteLive = async (row: KlineTrialLedgerView) => {
+    const ok = await onRequestConfirm({
+      title: t('移除实盘策略', 'Remove Live Strategy'),
+      message: t(`确认移除已空仓的实盘策略 ${row.strategy_id} 吗？`, `Remove empty live strategy ${row.strategy_id}?`),
+      confirmLabel: t('确认移除', 'Remove'),
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await adminApiFetch(apiConfig, `/api/admin/kline-lab/live/${encodeURIComponent(row.strategy_id)}`, {
+        method: 'DELETE',
+      });
+      await fetchOverview();
+      onToast(t(`已移除 ${row.strategy_id}`, `Removed ${row.strategy_id}`));
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    }
+  };
+
+  const openLiveDeployModal = (target: {
+    strategy_id: string;
+    title_zh: string;
+    family: string;
+    symbols: string[];
+    timeframe: string;
+    param_summary_zh: string;
+    candidate: Record<string, unknown>;
+  }) => {
+    setDeployTarget(target);
+    const firstEligible = eligibleAccounts.find((a) => a.eligible);
+    setDeployAccountId(firstEligible?.account_id ?? '');
+    setDeployCapital('100');
+    setDeployCbPct('15');
+    setDeployEnableNow(true);
+  };
+
+  const handleSubmitLiveDeploy = async () => {
+    if (!deployTarget) return;
+    if (!deployAccountId) {
+      onToast(t('请选择一个已启用且无提现风险的实盘交易账户', 'Select an eligible account'), true);
+      return;
+    }
+    setDeployingLive(true);
+    try {
+      const res = await adminApiFetch<{ ok: boolean; ledger?: KlineTrialLedgerView; error?: string }>(
+        apiConfig,
+        '/api/admin/kline-lab/live/deploy',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            candidate: deployTarget.candidate,
+            account_id: deployAccountId,
+            allocated_capital_usd: deployCapital.trim() || '100',
+            max_drawdown_circuit_breaker_pct: deployCbPct.trim() || '15',
+            enabled: deployEnableNow,
+          }),
+        }
+      );
+      if (res.ok) {
+        setDeployTarget(null);
+        setTab('live');
+        await fetchOverview();
+        onToast(t(`已部署实盘策略 ${deployTarget.strategy_id}（等待下一根新闭合 K 线触发）`, `Deployed live ${deployTarget.strategy_id}`));
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDeployingLive(false);
+    }
+  };
+
+  const handleOpenPine = async (
+    strategyId: string,
+    trades: TrialTradeRecord[] = [],
+    liveOrders: KlineLiveOrderRecord[] = []
+  ) => {
     try {
       const res = await adminApiFetch<{
         ok: boolean;
@@ -447,6 +608,7 @@ export default function ScreeningLabPage({
           summary: res.param_summary_zh,
           code: res.pine_script,
           trades,
+          liveOrders,
         });
       }
     } catch (err) {
@@ -534,7 +696,7 @@ export default function ScreeningLabPage({
       if (labScope === 'p4' && r.gates_passed < 4) return false;
       if (labSymbol === 'MULTI' && r.symbols.length <= 1) return false;
       if (labSymbol !== 'ALL' && labSymbol !== 'MULTI' && !r.symbols.some((s) => s.startsWith(labSymbol))) return false;
-      if (labTf !== 'ALL' && r.timeframe !== labTf) return false;
+      if (labTf !== 'ALL' && fmtTf(r.timeframe) !== labTf) return false;
       if (q && !`${r.strategy_id} ${r.title_zh} ${r.param_summary_zh}`.toLowerCase().includes(q)) return false;
       return true;
     });
@@ -566,10 +728,17 @@ export default function ScreeningLabPage({
         <div style={{ display: 'flex', gap: 6, background: 'var(--fill-2)', padding: 4, borderRadius: 10 }}>
           <button
             type="button"
+            className={tab === 'live' ? 'btn btn-primary' : 'btn'}
+            onClick={() => setTab('live')}
+          >
+            {t(`实盘运行 (${liveLedgers.length}组)`, `Live Trading (${liveLedgers.length})`)}
+          </button>
+          <button
+            type="button"
             className={tab === 'trials' ? 'btn btn-primary' : 'btn'}
             onClick={() => setTab('trials')}
           >
-            {t(`Binance 模拟试跑 (${trials.length}组)`, `Binance Paper Trials (${trials.length})`)}
+            {t(`模拟试跑 (${trials.length}组)`, `Paper Trials (${trials.length})`)}
           </button>
           <button
             type="button"
@@ -580,9 +749,148 @@ export default function ScreeningLabPage({
           </button>
         </div>
         <button type="button" className="btn" onClick={() => void handleSyncNow()} disabled={syncing || loading}>
-          {syncing ? t('同步 Binance K线中...', 'Syncing Binance...') : t('立即同步 Binance K 线', 'Sync Binance Klines')}
+          {syncing ? t('同步行情与账本中...', 'Syncing...') : t('立即同步行情与账本', 'Sync Klines & Ledgers')}
         </button>
       </div>
+
+      {tab === 'live' && (
+        <>
+          <div className="kpi-grid">
+            <div className="kpi-card">
+              <div className="kpi-label">{t('实盘总权益 / 分配本金', 'Live Equity / Allocated')}</div>
+              <div className="kpi-value mono">{fmtUsd(liveSummary?.total_equity_usd ?? '0')} / {fmtUsd(liveSummary?.total_initial_usd ?? '0')}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{t('实盘扣费净盈亏', 'Live Net PnL')}</div>
+              <div className="kpi-value mono">{fmtSignedUsd(liveSummary?.total_net_pnl_usd ?? '0', 4)}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{t('运行中 / 持仓中', 'Active / Open')}</div>
+              <div className="kpi-value mono">{liveSummary?.active_count ?? 0} / {liveSummary?.open_positions_count ?? 0}</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">{t('未知单隔离 / 回撤熔断', 'Quarantined / Breaker')}</div>
+              <div className="kpi-value mono">{liveSummary?.quarantined_count ?? 0} / {liveSummary?.circuit_broken_count ?? 0}</div>
+            </div>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header" style={{ flexWrap: 'wrap', gap: 8 }}>
+              <h3 className="panel-title">{t('已部署实盘的 K 线信号策略（真实永续合约 reduceOnly 保护）', 'Live Kline Signal Strategies')}</h3>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {t('新上线策略仅锚定最新已闭合 K 线，从下一根新 K 线开始真实下单。', 'Anchored to latest closed bar; executes on next bar.')}
+              </span>
+            </div>
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>{t('策略 / 绑定账户', 'Strategy / Account')}</th>
+                    <th>{t('币种 / 周期 / 交易所', 'Symbol / TF / Venue')}</th>
+                    <th>{t('参数与实时状态', 'Params & Status')}</th>
+                    <th>{t('实盘持仓', 'Live Position')}</th>
+                    <th>{t('权益', 'Equity')}</th>
+                    <th>{t('回撤 / 熔断线', 'Drawdown')}</th>
+                    <th>{t('真实成交 / 手续费', 'Trades / Fees')}</th>
+                    <th>{t('操作', 'Actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {liveLedgers.map((row) => {
+                    const ddNum = Number(row.current_drawdown_pct) || 0;
+                    const cbLimit = Number(row.max_drawdown_circuit_breaker_pct) || 15;
+                    const eqDiff = Number(row.equity_usd) - Number(row.initial_capital_usd);
+                    return (
+                      <tr key={row.strategy_id}>
+                        <td>
+                          <div className="mono" style={{ fontWeight: 600 }}>{row.strategy_id}</div>
+                          <div style={{ display: 'flex', gap: 4, marginTop: 2, flexWrap: 'wrap' }}>
+                            <span className="pill pill-ok">{row.account_label ?? row.account_id ?? 'Live'}</span>
+                            {row.ambiguous_quarantined && <span className="pill pill-err">未知单隔离</span>}
+                            {row.circuit_broken && <span className="pill pill-err">已熔断</span>}
+                            {!row.enabled && !row.circuit_broken && !row.ambiguous_quarantined && <span className="pill pill-warn">已暂停</span>}
+                          </div>
+                        </td>
+                        <td className="mono">
+                          <div>{row.symbols.map((s) => s.replace('/USDT', '')).join('/')}</div>
+                          <div className="muted" style={{ fontSize: 12 }}>{fmtTf(row.timeframe)} · {row.venue.toUpperCase()}</div>
+                        </td>
+                        <td style={{ maxWidth: 320 }}>
+                          <div style={{ fontSize: 12 }}>{row.param_summary_zh}</div>
+                          <div className="muted mono" style={{ fontSize: 11, marginTop: 2 }}>{row.latest_indicator_summary}</div>
+                          {row.last_live_error && <div className="neg" style={{ fontSize: 11, marginTop: 2 }}>{row.last_live_error}</div>}
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          {row.positions.length === 0 ? (
+                            <span className="muted">{t('空仓等待', 'Flat')}</span>
+                          ) : (
+                            row.positions.map((p) => (
+                              <div key={p.symbol}>
+                                <span className={p.direction > 0 ? 'pos' : 'neg'}>
+                                  {p.direction > 0 ? '多' : '空'} {p.symbol.replace('/USDT', '')}
+                                </span>{' '}
+                                {fmtUsd(p.notional_usd)} @ {fmtNum(p.entry_price, 2)}
+                              </div>
+                            ))
+                          )}
+                        </td>
+                        <td className="mono">
+                          <div>{fmtUsd(row.equity_usd, 2)}</div>
+                          <div className={eqDiff >= 0 ? 'pos' : 'neg'} style={{ fontSize: 12 }}>{fmtSignedUsd(eqDiff, 2)}</div>
+                        </td>
+                        <td className="mono" style={{ minWidth: 110 }}>
+                          <div>{fmtNum(row.current_drawdown_pct, 2)}% / {fmtNum(cbLimit, 0)}%</div>
+                          <div style={{ height: 4, background: 'var(--fill-2)', borderRadius: 4, marginTop: 4 }}>
+                            <div
+                              style={{
+                                height: 4,
+                                width: `${Math.min(100, (ddNum / Math.max(1, cbLimit)) * 100)}%`,
+                                borderRadius: 4,
+                                background: ddNum >= cbLimit * 0.8 ? 'var(--accent-red)' : ddNum >= cbLimit * 0.5 ? 'var(--accent-amber)' : 'var(--accent-green)',
+                              }}
+                            />
+                          </div>
+                        </td>
+                        <td className="mono" style={{ fontSize: 12 }}>
+                          <div>{row.trades_count} 笔</div>
+                          <div className="muted">费 {fmtUsd(row.fees_paid_usd, 3)} / 资 {fmtSignedUsd(row.funding_net_usd, 3)}</div>
+                        </td>
+                        <td>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            <button type="button" className="btn" onClick={() => void handleOpenPine(row.strategy_id, row.recent_trades, row.recent_live_orders ?? [])}>
+                              委托/Pine
+                            </button>
+                            {row.positions.length > 0 && (
+                              <button type="button" className="btn btn-danger" onClick={() => void handleCloseTrial(row)}>
+                                {t('实盘平仓', 'Close Live')}
+                              </button>
+                            )}
+                            <button type="button" className="btn" onClick={() => void handleToggleTrial(row)}>
+                              {row.ambiguous_quarantined ? t('解除隔离', 'Clear Q') : row.circuit_broken ? t('重置熔断', 'Reset') : row.enabled ? t('暂停', 'Pause') : t('启用', 'Resume')}
+                            </button>
+                            {row.positions.length === 0 && (
+                              <button type="button" className="btn" onClick={() => void handleDeleteLive(row)}>
+                                {t('移除', 'Remove')}
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {liveLedgers.length === 0 && (
+                    <tr>
+                      <td colSpan={8} className="muted" style={{ textAlign: 'center', padding: 28 }}>
+                        {t('暂无实盘运行中的 K 线信号策略。请前往「模拟试跑」或「回测筛选实验室」点击「+ 上实盘」并绑定交易所账户。', 'No live kline strategies deployed yet.')}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
 
       {tab === 'trials' && (
         <>
@@ -675,7 +983,7 @@ export default function ScreeningLabPage({
                         </td>
                         <td className="mono">
                           <div>{row.symbols.map((s) => s.replace('/USDT', '')).join('/')}</div>
-                          <div className="muted" style={{ fontSize: 12 }}>{row.timeframe} · Binance</div>
+                          <div className="muted" style={{ fontSize: 12 }}>{fmtTf(row.timeframe)} · Binance</div>
                         </td>
                         <td style={{ maxWidth: 320 }}>
                           <div style={{ fontSize: 12 }}>{row.param_summary_zh}</div>
@@ -720,6 +1028,25 @@ export default function ScreeningLabPage({
                         </td>
                         <td>
                           <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                            {row.candidate && row.symbols.length === 1 && (
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                onClick={() =>
+                                  openLiveDeployModal({
+                                    strategy_id: row.strategy_id,
+                                    title_zh: row.title_zh,
+                                    family: row.family,
+                                    symbols: row.symbols,
+                                    timeframe: row.timeframe,
+                                    param_summary_zh: row.param_summary_zh,
+                                    candidate: row.candidate!,
+                                  })
+                                }
+                              >
+                                + 上实盘
+                              </button>
+                            )}
                             <button type="button" className="btn" onClick={() => void handleOpenPine(row.strategy_id, row.recent_trades)}>
                               Pine/明细
                             </button>
@@ -895,7 +1222,7 @@ export default function ScreeningLabPage({
                           <div className="mono" style={{ fontWeight: 600 }}>{r.strategy_id}</div>
                           <div className="muted" style={{ fontSize: 11 }}>{r.param_summary_zh}</div>
                         </td>
-                        <td className="mono">{r.symbols.map((s) => s.replace('/USDT', '')).join('/')} · {r.timeframe}</td>
+                        <td className="mono">{r.symbols.map((s) => s.replace('/USDT', '')).join('/')} · {fmtTf(r.timeframe)}</td>
                         <td className={`mono ${Number(r.is_return_pct) >= 0 ? 'pos' : 'neg'}`}>{r.is_return_pct}%</td>
                         <td className={`mono ${Number(r.oos_return_pct) >= 0 ? 'pos' : 'neg'}`}>{r.oos_return_pct}%</td>
                         <td className="mono">{r.oos_sharpe}</td>
@@ -910,9 +1237,28 @@ export default function ScreeningLabPage({
                           ))}
                         </td>
                         <td>
-                          <div style={{ display: 'flex', gap: 4 }}>
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
                             <button type="button" className="btn" onClick={() => void handleOpenPine(r.strategy_id)}>Pine</button>
-                            <button type="button" className="btn btn-primary" onClick={() => void handlePromote(r)}>+ 试跑</button>
+                            <button type="button" className="btn" onClick={() => void handlePromote(r)}>+ 试跑</button>
+                            {r.symbols.length === 1 && (
+                              <button
+                                type="button"
+                                className="btn btn-primary"
+                                onClick={() =>
+                                  openLiveDeployModal({
+                                    strategy_id: r.strategy_id,
+                                    title_zh: r.title_zh,
+                                    family: r.family,
+                                    symbols: r.symbols,
+                                    timeframe: r.timeframe,
+                                    param_summary_zh: r.param_summary_zh,
+                                    candidate: r.candidate,
+                                  })
+                                }
+                              >
+                                + 上实盘
+                              </button>
+                            )}
                           </div>
                         </td>
                       </tr>
@@ -933,6 +1279,64 @@ export default function ScreeningLabPage({
             </div>
           )}
         </>
+      )}
+
+      {deployTarget && (
+        <div className="modal-backdrop" onClick={() => setDeployTarget(null)}>
+          <div className="modal-card" style={{ maxWidth: 520 }} onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <div>
+                <h3 className="panel-title">{t('部署 K 线信号策略到实盘', 'Deploy Strategy to Live')}</h3>
+                <div className="muted mono" style={{ fontSize: 12 }}>
+                  {deployTarget.strategy_id} · {deployTarget.symbols.join('/')} · {fmtTf(deployTarget.timeframe)}
+                </div>
+              </div>
+              <button type="button" className="btn" onClick={() => setDeployTarget(null)}>{t('关闭', 'Close')}</button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div style={{ fontSize: 12, padding: 10, borderRadius: 8, background: 'var(--bg-2)' }}>
+                {deployTarget.param_summary_zh}
+              </div>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                <span>{t('绑定实盘交易所账户（永续合约）', 'Exchange Account (Perp)')}</span>
+                <select value={deployAccountId} onChange={(e) => setDeployAccountId(e.target.value)} aria-label="实盘账户">
+                  <option value="">{t('请选择可用账户...', 'Select an account...')}</option>
+                  {eligibleAccounts.map((acc) => (
+                    <option key={acc.account_id} value={acc.account_id} disabled={!acc.eligible}>
+                      {acc.label} ({acc.account_id} · {acc.exchange.toUpperCase()})
+                      {!acc.eligible && acc.ineligible_reason ? ` — ${acc.ineligible_reason}` : ''}
+                    </option>
+                  ))}
+                </select>
+                {eligibleAccounts.filter((a) => a.eligible).length === 0 && (
+                  <span className="neg" style={{ fontSize: 12 }}>
+                    {t('暂无可用账户：请先前往「交易所与币对 → 交易所账户与密钥」添加并启用无提现权限的 API 密钥（支持 Binance / Hyperliquid / OKX / Bybit）。', 'No eligible accounts configured.')}
+                  </span>
+                )}
+              </label>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                  <span>{t('分配实盘本金 (USDT)', 'Allocated Capital (USDT)')}</span>
+                  <input className="mono" type="number" min={20} step={10} value={deployCapital} onChange={(e) => setDeployCapital(e.target.value)} />
+                </label>
+                <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
+                  <span>{t('最大回撤硬熔断 (%)', 'Max Drawdown Breaker (%)')}</span>
+                  <input className="mono" type="number" min={1} max={80} step={1} value={deployCbPct} onChange={(e) => setDeployCbPct(e.target.value)} />
+                </label>
+              </div>
+              <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 13 }}>
+                <input type="checkbox" checked={deployEnableNow} onChange={(e) => setDeployEnableNow(e.target.checked)} />
+                <span>{t('部署后立即启用（锚定最新已闭合 K 线，下一根新 K 线开始真实下单）', 'Enable immediately on next closed bar')}</span>
+              </label>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 4 }}>
+                <button type="button" className="btn" onClick={() => setDeployTarget(null)}>{t('取消', 'Cancel')}</button>
+                <button type="button" className="btn btn-primary" disabled={deployingLive || !deployAccountId} onClick={() => void handleSubmitLiveDeploy()}>
+                  {deployingLive ? t('部署中...', 'Deploying...') : t('确认部署到实盘', 'Confirm Deploy Live')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {pineModal && (
@@ -962,6 +1366,32 @@ export default function ScreeningLabPage({
               <pre className="mono" style={{ background: 'var(--bg-2)', padding: 12, borderRadius: 8, overflow: 'auto', maxHeight: 280, fontSize: 12 }}>
                 {pineModal.code}
               </pre>
+              {pineModal.liveOrders.length > 0 && (
+                <div className="table-wrap" style={{ maxHeight: 200 }}>
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>{t('时间', 'Time')}</th>
+                        <th>{t('方向', 'Side')}</th>
+                        <th>{t('成交量 / 均价', 'Filled / AvgPx')}</th>
+                        <th>{t('确定性', 'Certainty')}</th>
+                        <th>{t('订单号 / 原因', 'Order ID / Reason')}</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pineModal.liveOrders.map((ord) => (
+                        <tr key={ord.client_order_id}>
+                          <td className="mono">{fmtDateTime(ord.timestamp_ms)}</td>
+                          <td className={ord.side === 'BUY' ? 'pos' : 'neg'}>{ord.side}{ord.reduce_only ? ' (RO)' : ''}</td>
+                          <td className="mono">{ord.filled_qty} / {ord.requested_qty} @ {fmtNum(ord.avg_fill_price, 2)}</td>
+                          <td className="mono">{ord.certainty}</td>
+                          <td className="mono" style={{ fontSize: 11 }}>{ord.exchange_order_id ?? ord.client_order_id} · {ord.reason}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
               {pineModal.trades.length > 0 && (
                 <div className="table-wrap" style={{ maxHeight: 220 }}>
                   <table>

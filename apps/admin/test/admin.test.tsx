@@ -2468,9 +2468,47 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
 
       if (url.endsWith('/api/admin/kline-lab/overview')) {
         return new Response(
-          JSON.stringify({ ok: true, summary: null, trials: [], latest_report: null }),
+          JSON.stringify({
+            ok: true,
+            summary: null,
+            trials: [],
+            live_summary: {
+              total_strategies: 1,
+              active_count: 1,
+              open_positions_count: 0,
+              circuit_broken_count: 0,
+              quarantined_count: 0,
+              total_initial_usd: '200',
+              total_equity_usd: '200',
+              total_net_pnl_usd: '0',
+              total_fees_usd: '0',
+              total_funding_net_usd: '0',
+            },
+            live_ledgers: [],
+            eligible_accounts: [
+              {
+                account_id: 'bn-live-1',
+                label: 'Binance Live Main',
+                exchange: 'binance',
+                environment: 'mainnet',
+                enabled: true,
+                has_credentials: true,
+                withdraw_permission_warning: false,
+                perp_taker_bps: '4.5',
+                eligible: true,
+                ineligible_reason: null,
+              },
+            ],
+            latest_report: null,
+          }),
           { status: 200, headers: { 'Content-Type': 'application/json' } }
         );
+      }
+      if (url.endsWith('/api/admin/kline-lab/live/deploy')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
       }
       if (url.endsWith('/api/admin/kline-lab/run-screening')) {
         return new Response(JSON.stringify({ ok: true, report: mockReport }), {
@@ -2569,6 +2607,23 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         'Donchian 突破',
       ]);
       expect(screen.getByRole('columnheader', { name: /IS 收益中位数/ }).getAttribute('aria-sort')).toBe('descending');
+
+      // 点击排行榜「+ 上实盘」弹窗部署并校验 /api/admin/kline-lab/live/deploy 请求载荷
+      fireEvent.click(screen.getByRole('button', { name: '+ 上实盘' }));
+      const accSelect = await screen.findByLabelText('实盘账户');
+      fireEvent.change(accSelect, { target: { value: 'bn-live-1' } });
+      fireEvent.change(screen.getByLabelText(/分配实盘本金/), { target: { value: '200' } });
+      fireEvent.click(screen.getByRole('button', { name: '确认部署到实盘' }));
+      await waitFor(() => {
+        const deployReq = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/live/deploy'));
+        expect(deployReq).toBeDefined();
+        expect(deployReq?.body).toMatchObject({
+          account_id: 'bn-live-1',
+          allocated_capital_usd: '200',
+          max_drawdown_circuit_breaker_pct: '15',
+          enabled: true,
+        });
+      });
       expect(toasts.some((item) => item.isError)).toBe(false);
       unmount();
     } finally {
