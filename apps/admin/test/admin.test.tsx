@@ -74,6 +74,7 @@ import AlertsWebhookPage from '../src/pages/risk/AlertsWebhookPage';
 import DailyRiskLimitsPage from '../src/pages/risk/DailyRiskLimitsPage';
 import GlobalStatusPage from '../src/pages/risk/GlobalStatusPage';
 import InstancesPage from '../src/pages/strategy/InstancesPage';
+import ScreeningLabPage from '../src/pages/strategy/ScreeningLabPage';
 import WizardPage from '../src/pages/strategy/WizardPage';
 import ConfigAuditPage from '../src/pages/system/ConfigAuditPage';
 import UsersSessionsPage from '../src/pages/system/UsersSessionsPage';
@@ -2367,5 +2368,148 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     expect(dtoEl.querySelector('#view-adm-live-monitor')?.textContent).toContain('4120µs');
     expect(dtoEl.querySelector('#view-adm-opportunities')?.textContent).toContain('$1,500');
     uDto();
+  });
+
+  it('submits full ScreeningRunConfig with gates on run-screening and renders leaderboard in ScreeningLabPage', async () => {
+    const calls: Array<{ url: string; method: string; body: unknown }> = [];
+    const mockReport = {
+      run_id: 'run-test-1',
+      venue: 'binance',
+      lookback_days: 190,
+      generated_at_ms: 1700000000000,
+      split_timestamp_ms: 1695000000000,
+      total_candidates: 213,
+      funnel_counts: [213, 115, 76, 60, 47, 21, 17],
+      family_summaries: [],
+      leaderboard: [
+        {
+          strategy_id: 'ETH_4h_sig1_142',
+          title_zh: 'ETH 4h 信号一：主力震荡铺单',
+          family: 'signal1_oscillation_ladder',
+          symbols: ['ETH/USDT'],
+          timeframe: '4h',
+          param_summary_zh: 'BB(20,2.0) + StochRSI 20/80 + ADX<20',
+          is_return_pct: '12.5',
+          oos_return_pct: '18.09',
+          oos_benchmark_return_pct: '4.1',
+          oos_sharpe: '1.82',
+          oos_max_drawdown_pct: '6.2',
+          full_max_drawdown_pct: '9.1',
+          full_trades: 30,
+          oos_trades: 10,
+          oos_max_single_win_share_pct: '28.5',
+          gate_results: [true, true, true, true, true, true],
+          gates_passed: 6,
+          passed_first_four: true,
+          passed_all_six: true,
+          total_fees_usd: '1.25',
+          funding_net_usd: '0.42',
+          equity_curve: [],
+          candidate: {
+            strategy_id: 'ETH_4h_sig1_142',
+            title_zh: 'ETH 4h 信号一：主力震荡铺单',
+            family: 'signal1_oscillation_ladder',
+            symbols: ['ETH/USDT'],
+            timeframe: '4h',
+            params: {
+              kind: 'signal1_oscillation_ladder',
+              bb_period: 20,
+              bb_std: 2.0,
+              oversold: 20.0,
+              overbought: 80.0,
+              touch_lookback: 3,
+              adx_max: 20.0,
+              tp_mode: 'mid',
+              sl_atr: '1.5',
+              ladder_rungs: 1,
+            },
+          },
+        },
+      ],
+    };
+
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      const method = init?.method ?? 'GET';
+      const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined;
+      calls.push({ url, method, body });
+
+      if (url.endsWith('/api/admin/kline-lab/overview')) {
+        return new Response(
+          JSON.stringify({ ok: true, summary: null, trials: [], latest_report: null }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (url.endsWith('/api/admin/kline-lab/run-screening')) {
+        return new Response(JSON.stringify({ ok: true, report: mockReport }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.endsWith('/api/admin/kline-lab/trials/promote')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' }
+        });
+      }
+      return new Response(JSON.stringify({ ok: true }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }) as typeof fetch;
+
+    const toasts: Array<{ msg: string; isError: boolean }> = [];
+    try {
+      const { container, unmount } = render(
+        <I18nProvider>
+          <ScreeningLabPage
+            apiConfig={{ apiOrigin: 'http://localhost:8080', token: 'tok-test' }}
+            onToast={(msg, isError = false) => toasts.push({ msg, isError })}
+            onRequestConfirm={async () => true}
+          />
+        </I18nProvider>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /13 家族 6 关回测筛选实验室/ }));
+      fireEvent.click(screen.getByRole('button', { name: /运行 13 家族 6 关回测/ }));
+
+      await waitFor(() => {
+        const req = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/run-screening'));
+        expect(req).toBeDefined();
+        expect(req?.method).toBe('POST');
+        expect(req?.body).toMatchObject({
+          venue: 'binance',
+          lookback_days: 190,
+          config: {
+            venue: 'binance',
+            initial_capital_usd: '100',
+            taker_fee_bps: '4.5',
+            maker_fee_bps: '2.0',
+            slippage_bps: '3.0',
+            min_notional_usd: '10',
+            split_timestamp_ms: null,
+            gates: {
+              is_ratio_pct: 70,
+              max_oos_drawdown_pct: '15.0',
+              max_full_drawdown_pct: '25.0',
+              min_full_trades: 12,
+              min_oos_trades: 4,
+              min_oos_sharpe: '0.5',
+              max_oos_single_win_share_pct: '60.0',
+            },
+          },
+        });
+      });
+
+      await waitFor(() => {
+        expect(container.textContent).toContain('ETH_4h_sig1_142');
+        expect(container.textContent).toContain('213 组');
+      });
+      expect(toasts.some((item) => item.isError)).toBe(false);
+      unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

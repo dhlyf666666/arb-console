@@ -241,6 +241,16 @@ export default function ScreeningLabPage({
               maker_fee_bps: '2.0',
               slippage_bps: '3.0',
               min_notional_usd: '10',
+              split_timestamp_ms: null,
+              gates: {
+                is_ratio_pct: 70,
+                max_oos_drawdown_pct: '15.0',
+                max_full_drawdown_pct: '25.0',
+                min_full_trades: 12,
+                min_oos_trades: 4,
+                min_oos_sharpe: '0.5',
+                max_oos_single_win_share_pct: '60.0',
+              },
             },
           }),
         }
