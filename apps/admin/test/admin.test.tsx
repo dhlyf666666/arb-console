@@ -2608,6 +2608,14 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       ]);
       expect(screen.getByRole('columnheader', { name: /IS 收益中位数/ }).getAttribute('aria-sort')).toBe('descending');
 
+      // 点击「Pine」应请求正确的 /api/admin/kline-lab/pinescript/:id 路由
+      fireEvent.click(screen.getByRole('button', { name: 'Pine' }));
+      await waitFor(() => {
+        const pineReq = calls.find((c) => c.url.endsWith('/api/admin/kline-lab/pinescript/ETH_4h_sig1_142'));
+        expect(pineReq).toBeDefined();
+      });
+      fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+
       // 点击排行榜「+ 上实盘」弹窗部署并校验 /api/admin/kline-lab/live/deploy 请求载荷
       fireEvent.click(screen.getByRole('button', { name: '+ 上实盘' }));
       const accSelect = await screen.findByLabelText('实盘账户');

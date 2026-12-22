@@ -87,7 +87,7 @@ export default function InstancesPage({
   const syncKlineNow = async () => {
     setSyncingKline(true);
     try {
-      await adminApiFetch(apiConfig, '/api/admin/kline-lab/trials/seed-and-sync', {
+      await adminApiFetch(apiConfig, '/api/admin/kline-lab/trials/seed-verified-24', {
         method: 'POST',
         body: '{}',
       });

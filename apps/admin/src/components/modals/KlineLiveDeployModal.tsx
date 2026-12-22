@@ -127,10 +127,11 @@ export function KlineLiveDeployModal({
     if (isEditExisting && editingInstance) {
       setBusy(true);
       try {
+        const { kline_profile: _ignoredProfile, ...instPayload } = editingInstance;
         await adminApiFetch(apiConfig, '/api/admin/instances?mode=edit', {
           method: 'PUT',
           body: JSON.stringify({
-            ...editingInstance,
+            ...instPayload,
             name: customName.trim() || editingInstance.name,
             stage,
             enabled: enableNow,
@@ -363,7 +364,7 @@ export function KlinePineScriptModal({
           title_zh?: string;
           param_summary_zh?: string;
           pine_script?: string;
-        }>(apiConfig, `/api/admin/kline-lab/pine/${encodeURIComponent(strategyId)}`);
+        }>(apiConfig, `/api/admin/kline-lab/pinescript/${encodeURIComponent(strategyId)}`);
         if (!active) return;
         setData({
           title: res.title_zh ?? strategyId,
