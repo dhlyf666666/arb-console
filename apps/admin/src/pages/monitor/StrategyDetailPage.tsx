@@ -490,7 +490,11 @@ export default function StrategyDetailPage({
           <StrategyTitle
             item={liveItem}
             status={statusInfo}
-            metaText={`${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(liveItem.stage ?? '', isEn)}`}
+            metaText={
+              klineProfile
+                ? `${isEn ? klineProfile.family_label_en : klineProfile.family_label_zh} · ${fmtKlineTf(klineProfile.timeframe)} · ${getStageLabel(liveItem.stage ?? '', isEn)}`
+                : `${getArchetypeLabel(archKey, isEn)} · ${getStageLabel(liveItem.stage ?? '', isEn)}`
+            }
           />
         </div>
 
@@ -1010,7 +1014,7 @@ export default function StrategyDetailPage({
 
       {klineProfile ? (
         <KlinePineScriptModal
-          strategyId={pineOpen ? instanceId : null}
+          strategyId={pineOpen ? (klineProfile.source_paper_strategy_id || instanceId) : null}
           apiConfig={apiConfig}
           onToast={onToast}
           onClose={() => setPineOpen(false)}

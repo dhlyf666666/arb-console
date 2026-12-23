@@ -2968,4 +2968,114 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
       globalThis.fetch = origFetch;
     }
   });
+
+  it('StrategyDetailPage: oms-kline 实盘详情页展示「降级为模拟盘」并按 source_paper_strategy_id 请求 Pine Script', async () => {
+    const { default: StrategyDetailPage } = await import('../src/pages/monitor/StrategyDetailPage');
+    const origFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+    const omsLiveInst = {
+      instance_id: 'oms-kline-BTC_4h_sig1_144',
+      name: 'BTC 4h｜信号一：主力震荡铺单 [实盘]',
+      archetype: 'quant_mtf_trend_trailing',
+      stage: 'canary_live',
+      enabled: true,
+      pause_new_orders: false,
+      allocated_capital_usd: '100',
+      order_notional_usd: '50',
+      symbols: ['BTC/USDT'],
+      account_ids: ['binance-main'],
+      realized_pnl_usd: '0',
+      trades_count: 0,
+      kline_profile: {
+        family: 'signal1_oscillation_ladder',
+        family_label_zh: '信号一：主力震荡铺单',
+        family_label_en: 'Signal 1 Oscillation Ladder',
+        timeframe: '4h',
+        venue: 'binance',
+        execution_mode: 'oms_live',
+        gate_tier: 'passed_6_gates',
+        param_summary_zh: 'BB(20,2.0) · ADX<25',
+        latest_indicator_summary: 'ADX=18.2',
+        equity_usd: '100',
+        net_pnl_usd: '0',
+        unrealized_pnl_usd: '0',
+        total_net_pnl_usd: '0',
+        fees_paid_usd: '0',
+        funding_net_usd: '0',
+        current_drawdown_pct: '0',
+        max_drawdown_circuit_breaker_pct: '15',
+        circuit_broken: false,
+        ambiguous_quarantined: false,
+        ledger_trades_count: 0,
+        open_positions_count: 0,
+        source_paper_strategy_id: 'BTC_4h_sig1_144',
+        promoted_live_instance_id: null,
+      },
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      requestedUrls.push(url);
+      if (url.includes('/api/admin/instances/oms-kline-BTC_4h_sig1_144/runtime')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            instance: omsLiveInst,
+            detail: { ...omsLiveInst, status_code: 'healthy' },
+            strategy_ledger: {
+              uses_spot: false,
+              uses_perp: true,
+              open_perp_positions: [],
+              open_hedged_positions: [],
+              position_history: [],
+              spot_balances: [],
+              order_history: [],
+              trade_history: [],
+              executions: [],
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      if (url.includes('/api/admin/kline-lab/pinescript/BTC_4h_sig1_144')) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            strategy_id: 'BTC_4h_sig1_144',
+            title_zh: 'BTC 4h｜信号一：主力震荡铺单',
+            param_summary_zh: 'BB(20,2.0) · ADX<25',
+            pine_script: '//@version=5\nstrategy("BTC_4h_sig1_144")',
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true }), { status: 200 });
+    }) as typeof globalThis.fetch;
+
+    try {
+      const { unmount } = render(
+        <I18nProvider>
+          <StrategyDetailPage
+            instanceId="oms-kline-BTC_4h_sig1_144"
+            state={null}
+            apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: 'tok', originSource: 'runtime' } as never}
+            onToast={() => {}}
+            onRefresh={() => {}}
+            onRequestConfirm={async () => true}
+            onBack={() => {}}
+            onOpenGuide={() => {}}
+          />
+        </I18nProvider>,
+      );
+
+      expect(await screen.findByRole('button', { name: '降级为模拟盘' })).toBeTruthy();
+      expect(screen.getAllByText(/信号一：主力震荡铺单 · 4h/).length).toBeGreaterThanOrEqual(1);
+      fireEvent.click(screen.getByRole('button', { name: 'Pine Script' }));
+      await waitFor(() => {
+        expect(requestedUrls.some((u) => u.endsWith('/api/admin/kline-lab/pinescript/BTC_4h_sig1_144'))).toBe(true);
+      });
+      unmount();
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+  });
 });
