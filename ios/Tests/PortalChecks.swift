@@ -26,7 +26,7 @@ enum PortalChecks {
                 precondition(!Directory(current: page.id, pages: [page]).valid(for: portal))
             }
         }
-        let file = URL(string: "https://admin.43-106-70-81.sslip.io/api/admin/quant/feature-store/download/example.parquet")
+        let file = URL(string: "https://admin.8-216-45-70.sslip.io/api/admin/quant/feature-store/download/example.parquet")
         let csv = URL(string: "blob:https://arb-desk-cyan.vercel.app/report")
         precondition(Portal.admin.permitsDownload(file))
         precondition(!Portal.desk.permitsDownload(file))

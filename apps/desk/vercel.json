@@ -25,7 +25,7 @@
         { "key": "Permissions-Policy", "value": "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://desk.43-106-70-81.sslip.io wss://desk.43-106-70-81.sslip.io https://43.106.70.81 wss://43.106.70.81 https://*.arbitrageos.com wss://*.arbitrageos.com https://*.arbitrageos.internal wss://*.arbitrageos.internal http://127.0.0.1:8081 ws://127.0.0.1:8081 http://localhost:8081 ws://localhost:8081; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://desk.8-216-45-70.sslip.io wss://desk.8-216-45-70.sslip.io https://8.216.45.70 wss://8.216.45.70 https://*.arbitrageos.com wss://*.arbitrageos.com https://*.arbitrageos.internal wss://*.arbitrageos.internal http://127.0.0.1:8081 ws://127.0.0.1:8081 http://localhost:8081 ws://localhost:8081; form-action 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
         }
       ]
     }

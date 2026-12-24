@@ -36,7 +36,7 @@ enum Portal: String, CaseIterable, Identifiable {
         if self == .desk {
             return url.scheme == "blob" && url.absoluteString.hasPrefix("blob:https://\(host)/")
         }
-        guard url.scheme == "https", url.host == "admin.43-106-70-81.sslip.io",
+        guard url.scheme == "https", url.host == "admin.8-216-45-70.sslip.io",
               url.user == nil, url.password == nil, (url.port ?? 443) == 443 else { return false }
         return url.path.hasPrefix("/api/admin/quant/feature-store/download/") && url.pathExtension.lowercased() == "parquet"
     }
