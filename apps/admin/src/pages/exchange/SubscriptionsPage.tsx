@@ -26,6 +26,7 @@ export default function SubscriptionsPage({
   const { isEn, t } = useI18n();
   const sub = state?.subscriptions;
   const cfg = sub?.config;
+  const cfgHydrated = Boolean(cfg);
 
   const [depth, setDepth] = useState<DepthTier>(cfg?.default_depth_tier || 'l2_top5');
   const [pushSpeed, setPushSpeed] = useState<PushSpeed>(cfg?.default_push_speed || 'ms100');
@@ -56,6 +57,13 @@ export default function SubscriptionsPage({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!cfgHydrated) {
+      onToast(
+        t('订阅治理配置尚未水合，禁止覆写保存', 'Subscription config is not hydrated yet'),
+        true
+      );
+      return;
+    }
     const maxStreams = parseStrictFiniteNumber(maxPerShard);
     const bSize = parseStrictFiniteNumber(batchSize);
     const bInterval = parseStrictFiniteNumber(batchIntervalMs);
@@ -98,22 +106,35 @@ export default function SubscriptionsPage({
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="kpi-label">{t('当前活跃订阅频道数', 'Active Subscribed Topics')}</span>
-          <div className="kpi-value">{sub?.active_topics_count ?? 0}</div>
+          <div className="kpi-value">{sub?.active_topics_count ?? '—'}</div>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">{t('并发 WS 分片连接数', 'Active WS Shards')}</span>
-          <div className="kpi-value">{sub?.total_ws_shards ?? 0}</div>
+          <div className="kpi-value">{sub?.total_ws_shards ?? '—'}</div>
         </div>
         <div className="kpi-card">
           <span className="kpi-label">{t('按需裁剪节省带宽比', 'Bandwidth Saved')}</span>
-          <div className="kpi-value cyan-text">{sub?.bandwidth_saved_pct ?? 0}%</div>
+          <div className="kpi-value cyan-text">
+            {sub?.bandwidth_saved_pct != null ? `${sub.bandwidth_saved_pct}%` : '—'}
+          </div>
         </div>
       </div>
+
+      {!cfgHydrated ? (
+        <div className="alert-banner tone-warn" role="status">
+          <span>
+            {t(
+              '正在等待服务端行情订阅治理配置水合，水合完成前已锁定保存按钮。',
+              'Waiting for server subscription governor config hydration; saving is locked.'
+            )}
+          </span>
+        </div>
+      ) : null}
 
       <form className="panel" onSubmit={handleSave}>
         <div className="panel-header">
           <h3 className="panel-title">{t('行情订阅分片容量与推送速率治理', 'WS Shard Capacity & Push Rate Governor')}</h3>
-          <button type="submit" className="btn btn-xs btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-xs btn-primary" disabled={busy || !cfgHydrated}>
             {busy ? t('应用中...', 'Applying...') : t('应用治理参数', 'Apply Config')}
           </button>
         </div>

@@ -4,7 +4,7 @@ import { deskApiFetch, type DeskApiClientConfig } from './api/deskHttpClient';
 import { useScopedDeskWebSocket } from './api/deskWsClient';
 import { DeskAuthGate } from './components/DeskAuthGate';
 import { DeskFrame, DeskTopToolbar } from './components/DeskChrome';
-import { useDeskTelemetryStore } from './store/deskTelemetryStore';
+import { onDeskBootEpochReset, useDeskTelemetryStore } from './store/deskTelemetryStore';
 import {
   computeDefaultDeskApiOrigin,
   DESK_API_ORIGIN_STORAGE_KEY,
@@ -200,6 +200,26 @@ export function App(): React.ReactElement {
     }
   }, [apiConfig, clearLocalSession, isAuthenticated]);
 
+  const refreshDeskState = useCallback(async () => {
+    if (!isAuthenticated) return;
+    const requestWsSeq = useDeskTelemetryStore.getState().wsSeq;
+    const requestStartedAtMs = Date.now();
+    try {
+      const snap = await deskApiFetch<DeskStatePayload>(apiConfig, '/api/desk/state');
+      applyFullSnapshot(snap, { requestWsSeq, requestStartedAtMs });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), true);
+    }
+  }, [apiConfig, applyFullSnapshot, isAuthenticated, pushToast]);
+
+  // 检测到后端进程重启（boot_epoch_id 变更）时立即拉取全量状态快照完成跨视图重水合
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    return onDeskBootEpochReset(() => {
+      void refreshDeskState();
+    });
+  }, [isAuthenticated, refreshDeskState]);
+
   useEffect(() => {
     if (!isAuthenticated) return;
     let active = true;
@@ -215,20 +235,14 @@ export function App(): React.ReactElement {
         // 401 已由 onUnauthorized 处理
       }
 
-      if (!active) return;
-      const requestWsSeq = useDeskTelemetryStore.getState().wsSeq;
-      const requestStartedAtMs = Date.now();
-      try {
-        const snap = await deskApiFetch<DeskStatePayload>(apiConfig, '/api/desk/state');
-        if (active) applyFullSnapshot(snap, { requestWsSeq, requestStartedAtMs });
-      } catch (err) {
-        if (active) pushToast(err instanceof Error ? err.message : String(err), true);
+      if (active) {
+        await refreshDeskState();
       }
     })();
     return () => {
       active = false;
     };
-  }, [activeSessionId, apiConfig, applyFullSnapshot, clearLocalSession, isAuthenticated, pushToast]);
+  }, [activeSessionId, apiConfig, clearLocalSession, isAuthenticated, refreshDeskState]);
 
   const { wsStatus } = useScopedDeskWebSocket({
     enabled: isAuthenticated,

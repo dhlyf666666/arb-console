@@ -178,10 +178,10 @@ function AccountRow({ account, busy, onDiagnose, onEdit, onRemove }: {
           <button type="button" className="btn btn-xs btn-tinted" disabled={busy} onClick={() => onDiagnose(account)}>
             {t('诊断', 'Diagnose')}
           </button>
-          <button type="button" className="btn btn-xs" onClick={() => onEdit(account)}>
+          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => onEdit(account)}>
             {t('编辑', 'Edit')}
           </button>
-          <button type="button" className="btn btn-xs btn-danger" onClick={() => onRemove(account)}>
+          <button type="button" className="btn btn-xs btn-danger" disabled={busy} onClick={() => onRemove(account)}>
             {t('删除', 'Delete')}
           </button>
         </div>
@@ -196,6 +196,7 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const runDiagnostics = async (acc: ExchangeAccount) => {
+    if (busyId === acc.account_id) return;
     setBusyId(acc.account_id);
     try {
       const res = await adminApiFetch<{
@@ -241,6 +242,7 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
   };
 
   const removeAccount = async (acc: ExchangeAccount) => {
+    if (busyId === acc.account_id) return;
     const ok = await onRequestConfirm({
       title: t(`确认删除交易所账户 ${acc.label}`, `Delete Account ${acc.label}`),
       message: t(
@@ -252,6 +254,7 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
     });
     if (!ok) return;
 
+    setBusyId(acc.account_id);
     try {
       await adminApiFetch(
         apiConfig,
@@ -262,6 +265,8 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyId(null);
     }
   };
 
@@ -314,12 +319,46 @@ function AccountTable({ accounts, actions, onOpenEditAccount }: {
   );
 }
 
-/** 选择行情来源，保存后刷新当前配置。 */
-function MarketFeed({ state, apiConfig, onToast, onRefresh }: AccountsPageProps) {
+/** 选择行情来源，强制二次确认与 `busy` 互斥防连点锁，保存后刷新当前配置。 */
+function MarketFeed({ state, apiConfig, onToast, onRefresh, onRequestConfirm }: AccountsPageProps) {
   const { t } = useI18n();
+  const [busyFeed, setBusyFeed] = useState(false);
   const feedMode = state?.stats?.feed_mode;
 
   const switchFeedMode = async (mode: 'simulated' | 'hybrid_auto' | 'live') => {
+    if (busyFeed || mode === feedMode) return;
+    const isSim = mode === 'simulated';
+    const ok = await onRequestConfirm({
+      title: isSim
+        ? t('确认切换行情源至离线仿真沙盒 (Simulated)', 'Confirm Switching Market Feed to Simulated Sandbox')
+        : t(`确认切换行情数据源至 ${mode}`, `Confirm Switching Market Data Feed to ${mode}`),
+      subject: {
+        label: t('目标行情源模式', 'Target Feed Mode'),
+        value: mode,
+      },
+      message: isSim
+        ? t(
+            '切换至 simulated 后，盘口将改用本地合成仿真行情而非六所主网真实 WebSocket 数据。实盘模式下严禁使用仿真行情发单！确定切换吗？',
+            'Simulated feed replaces live 6-venue WebSocket orderbooks with synthetic ticks. Never run live trading on simulated feed. Proceed?'
+          )
+        : t(
+            `确定将全局行情接入模式切换为 ${mode} 吗？切换期间行情订阅流将执行平滑重连。`,
+            `Switch global market data feed mode to ${mode}?`
+          ),
+      consequence: isSim
+        ? t(
+            '高危提示：仿真盘口价格与真实交易所价格偏离，若全局处于 LIVE 发单模式将触发严重错价风险。',
+            'Synthetic prices diverge from real venue books and must not drive live order execution.'
+          )
+        : undefined,
+      confirmLabel: isSim
+        ? t('确认切换至仿真行情', 'Switch to Simulated')
+        : t('确认切换行情源', 'Confirm Feed Switch'),
+      danger: isSim || state?.stats?.execution_mode === 'live',
+    });
+    if (!ok) return;
+
+    setBusyFeed(true);
     try {
       const bundle = await fetchAdminConfigBundle(apiConfig);
       const payload = buildUpdateExchangesPayload(bundle.config, {
@@ -334,6 +373,8 @@ function MarketFeed({ state, apiConfig, onToast, onRefresh }: AccountsPageProps)
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyFeed(false);
     }
   };
 
@@ -360,6 +401,7 @@ function MarketFeed({ state, apiConfig, onToast, onRefresh }: AccountsPageProps)
             <button
               key={m}
               type="button"
+              disabled={busyFeed}
               className={`seg-btn ${feedMode === m ? 'is-active' : ''}`}
               onClick={() => switchFeedMode(m)}
             >
@@ -376,6 +418,7 @@ function MarketFeed({ state, apiConfig, onToast, onRefresh }: AccountsPageProps)
 export default function AccountsPage(props: AccountsPageProps): React.ReactElement {
   const { state, apiConfig, onToast, onRefresh, onOpenCreateAccount, onOpenEditAccount } = props;
   const { t } = useI18n();
+  const [syncingLedger, setSyncingLedger] = useState(false);
   const actions = useAccountActions(props);
   const accounts = state?.accounts ?? [];
   const tabs = [
@@ -385,6 +428,8 @@ export default function AccountsPage(props: AccountsPageProps): React.ReactEleme
   const [tab, setTab] = usePageTab(tabs);
 
   const syncLedger = async () => {
+    if (syncingLedger) return;
+    setSyncingLedger(true);
     try {
       await adminApiFetch(apiConfig, '/api/admin/exchange-ledger/sync', {
         method: 'POST',
@@ -394,6 +439,8 @@ export default function AccountsPage(props: AccountsPageProps): React.ReactEleme
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setSyncingLedger(false);
     }
   };
 
@@ -410,8 +457,10 @@ export default function AccountsPage(props: AccountsPageProps): React.ReactEleme
             ))}
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-xs" onClick={syncLedger}>
-              {t('立即同步实仓账本', 'Sync Live Ledger')}
+            <button type="button" className="btn btn-xs" disabled={syncingLedger} onClick={syncLedger}>
+              {syncingLedger
+                ? t('同步账本中...', 'Syncing...')
+                : t('立即同步实仓账本', 'Sync Live Ledger')}
             </button>
             <button type="button" className="btn btn-xs btn-primary" onClick={onOpenCreateAccount}>
               {t('+ 绑定新交易所账户', '+ Bind Account')}

@@ -57,6 +57,8 @@ export default function InstancesPage({
   const [modeFilter, setModeFilter] = useState<'all' | 'live' | 'paper'>('all');
   const [query, setQuery] = useState('');
   const [syncingKline, setSyncingKline] = useState(false);
+  const [deployingMatrix, setDeployingMatrix] = useState(false);
+  const [busyInstanceId, setBusyInstanceId] = useState<string | null>(null);
   const [editingKlineInst, setEditingKlineInst] = useState<StrategyInstance | null>(null);
   const [promotingKlineInst, setPromotingKlineInst] = useState<StrategyInstance | null>(null);
 
@@ -97,7 +99,34 @@ export default function InstancesPage({
   };
 
   const toggleEnabled = async (inst: StrategyInstance) => {
+    if (busyInstanceId === inst.instance_id) return;
     const nextEnabled = !inst.enabled;
+    const isLiveStage = inst.stage === 'canary_live' || inst.stage === 'production_live';
+    if (isLiveStage) {
+      const ok = await onRequestConfirm({
+        title: nextEnabled
+          ? t(`确认启用实盘策略 ${inst.name}`, `Confirm Enabling Live Strategy ${inst.name}`)
+          : t(`确认停用实盘策略 ${inst.name}`, `Confirm Stopping Live Strategy ${inst.name}`),
+        subject: {
+          label: t('策略实例与阶段', 'Strategy & Stage'),
+          value: `${inst.name} (${inst.instance_id}) · ${getStageLabel(inst.stage, isEn)}`,
+        },
+        message: nextEnabled
+          ? t(
+              `启用后该策略将在 ${getStageLabel(inst.stage, isEn)} 阶段立即参与实盘信号评估与发单（配额 $${inst.allocated_capital_usd}，单笔 $${inst.order_notional_usd}）。确定启用吗？`,
+              `Enabling resumes live order evaluation in ${inst.stage} (capital $${inst.allocated_capital_usd}, order $${inst.order_notional_usd}). Proceed?`
+            )
+          : t(
+              '仅停用策略将阻断后续新开仓，但不会自动平掉既有在途持仓（如需平仓请进入详情执行「平仓并停止策略」）。确定停用吗？',
+              'Stopping halts new orders without automatically closing existing open positions. Proceed?'
+            ),
+        confirmLabel: nextEnabled ? t('确认启用', 'Enable') : t('确认停用', 'Stop'),
+        danger: nextEnabled,
+      });
+      if (!ok) return;
+    }
+
+    setBusyInstanceId(inst.instance_id);
     try {
       await adminApiFetch(
         apiConfig,
@@ -119,10 +148,13 @@ export default function InstancesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyInstanceId(null);
     }
   };
 
   const demoteKlineToPaper = async (inst: StrategyInstance) => {
+    if (busyInstanceId === inst.instance_id) return;
     const ok = await onRequestConfirm({
       title: t(`确认降级 ${inst.name} 为模拟盘`, `Demote ${inst.name} to Paper`),
       subject: {
@@ -137,6 +169,7 @@ export default function InstancesPage({
       danger: true,
     });
     if (!ok) return;
+    setBusyInstanceId(inst.instance_id);
     try {
       await adminApiFetch(apiConfig, '/api/admin/kline-lab/demote-paper', {
         method: 'POST',
@@ -149,10 +182,13 @@ export default function InstancesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyInstanceId(null);
     }
   };
 
   const promoteStage = async (inst: StrategyInstance, nextStage: InstanceLifecycleStage) => {
+    if (busyInstanceId === inst.instance_id || nextStage === inst.stage) return;
     const kp = inst.kline_profile;
     if (kp && kp.execution_mode === 'paper' && (nextStage === 'canary_live' || nextStage === 'production_live')) {
       setPromotingKlineInst(inst);
@@ -166,27 +202,43 @@ export default function InstancesPage({
       setPromotingKlineInst(inst);
       return;
     }
-    if (nextStage === 'production_live' && inst.stage !== 'production_live') {
+    if ((nextStage === 'canary_live' || nextStage === 'production_live') && inst.stage !== nextStage) {
+      const isProd = nextStage === 'production_live';
       const ok = await onRequestConfirm({
-        title: t('确认晋升策略至全额实盘 (production_live)', 'Confirm Promotion to Production Live'),
+        title: isProd
+          ? t('确认晋升策略至全额实盘 (production_live)', 'Confirm Promotion to Production Live')
+          : t('确认切换策略至金丝雀小额实盘 (canary_live)', 'Confirm Switching to Canary Live'),
         subject: {
-          label: t('策略实例', 'Strategy Instance'),
-          value: `${inst.name} (${inst.instance_id})`,
+          label: t('策略实例与风险配额', 'Strategy & Risk Quota'),
+          value: `${inst.name} (${inst.instance_id}) · ${t('配额', 'Cap')} $${inst.allocated_capital_usd} / ${t('单笔', 'Order')} $${inst.order_notional_usd}`,
         },
-        message: t(
-          `晋升后该策略将以全额配额 ($${inst.allocated_capital_usd}) 参与真实实盘发单。确定切换至 production_live 吗？`,
-          `Promoting to production_live authorizes real exchange orders up to $${inst.allocated_capital_usd}. Proceed?`
-        ),
-        consequence: t(
-          '请确认该实例已在金丝雀灰度 (canary_live) 跑通完整开平仓与手续费对账闭环。',
-          'Ensure canary_live execution, slippage, and fee reconciliation have been verified first.'
-        ),
-        confirmLabel: t('确认晋升全额实盘', 'Promote to Production Live'),
+        message: isProd
+          ? t(
+              `晋升后该策略将以全额配额 ($${inst.allocated_capital_usd}，单笔 $${inst.order_notional_usd}) 参与真实实盘发单。确定切换至 production_live 吗？`,
+              `Promoting to production_live authorizes real exchange orders up to $${inst.allocated_capital_usd} ($${inst.order_notional_usd}/order). Proceed?`
+            )
+          : t(
+              `切换至金丝雀灰度实盘 (canary_live) 后，策略在 LIVE 全局模式下将向绑定交易所下发真实小额委托（配额 $${inst.allocated_capital_usd}，单笔 $${inst.order_notional_usd}）。确定切换吗？`,
+              `Switching to canary_live authorizes real small-notional exchange orders in LIVE mode (cap $${inst.allocated_capital_usd}, order $${inst.order_notional_usd}). Proceed?`
+            ),
+        consequence: isProd
+          ? t(
+              '高危实盘变更：请确认该实例已在金丝雀灰度 (canary_live) 跑通完整开平仓与手续费对账闭环。',
+              'Ensure canary_live execution, slippage, and fee reconciliation have been verified first.'
+            )
+          : t(
+              '真实发单风险提示：请核验绑定账户零提币权限、杠杆排他性与单策略止损红线均已就绪。',
+              'Verify bound zero-withdrawal account permissions, leverage exclusivity, and max-loss guard before going live.'
+            ),
+        confirmLabel: isProd
+          ? t('确认晋升全额实盘', 'Promote to Production Live')
+          : t('确认切入金丝雀实盘', 'Switch to Canary Live'),
         danger: true,
       });
       if (!ok) return;
     }
 
+    setBusyInstanceId(inst.instance_id);
     try {
       await adminApiFetch(apiConfig, '/api/admin/instances?mode=edit', {
         method: 'PUT',
@@ -205,10 +257,14 @@ export default function InstancesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyInstanceId(null);
     }
   };
 
   const deployObservationMatrix = async () => {
+    if (deployingMatrix) return;
+    setDeployingMatrix(true);
     try {
       await adminApiFetch(apiConfig, '/api/admin/strategies/deploy-observation-matrix', {
         method: 'POST',
@@ -218,10 +274,13 @@ export default function InstancesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDeployingMatrix(false);
     }
   };
 
   const deleteInstance = async (inst: StrategyInstance) => {
+    if (busyInstanceId === inst.instance_id) return;
     const ok = await onRequestConfirm({
       title: t(`确认删除策略实例 ${inst.name}`, `Delete Strategy ${inst.name}`),
       message: t(
@@ -233,6 +292,7 @@ export default function InstancesPage({
     });
     if (!ok) return;
 
+    setBusyInstanceId(inst.instance_id);
     try {
       await adminApiFetch(
         apiConfig,
@@ -243,6 +303,8 @@ export default function InstancesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyInstanceId(null);
     }
   };
 
@@ -276,8 +338,15 @@ export default function InstancesPage({
                 {syncingKline ? t('同步 K 线中...', 'Syncing...') : t('同步 K 线行情', 'Sync Klines')}
               </button>
             ) : null}
-            <button type="button" className="btn btn-xs btn-tinted" onClick={deployObservationMatrix}>
-              {t('部署 18 套影子策略', 'Deploy 18-Algo Shadow Matrix')}
+            <button
+              type="button"
+              className="btn btn-xs btn-tinted"
+              disabled={deployingMatrix}
+              onClick={deployObservationMatrix}
+            >
+              {deployingMatrix
+                ? t('部署中...', 'Deploying...')
+                : t('部署 18 套影子策略', 'Deploy 18-Algo Shadow Matrix')}
             </button>
             <button type="button" className="btn btn-xs btn-primary" onClick={onOpenCreateInstance}>
               {t('+ 新建策略实例', '+ Create Strategy')}
@@ -338,6 +407,7 @@ export default function InstancesPage({
               {filteredInstances.length > 0 ? (
                 filteredInstances.map((inst) => {
                   const kp = inst.kline_profile;
+                  const rowBusy = busyInstanceId === inst.instance_id;
                   return (
                   <tr key={inst.instance_id}>
                     <td>
@@ -410,6 +480,7 @@ export default function InstancesPage({
                       <select
                         className="nav-search-input"
                         aria-label={t('当前阶段', 'Stage') + ' · ' + inst.name}
+                        disabled={rowBusy}
                         value={inst.stage}
                         onChange={(e) =>
                           promoteStage(inst, e.target.value as InstanceLifecycleStage)
@@ -495,6 +566,7 @@ export default function InstancesPage({
                           <button
                             type="button"
                             className="btn btn-xs btn-primary"
+                            disabled={rowBusy}
                             onClick={() => setPromotingKlineInst(inst)}
                           >
                             {kp.promoted_live_instance_id
@@ -506,6 +578,7 @@ export default function InstancesPage({
                           <button
                             type="button"
                             className="btn btn-xs btn-warning"
+                            disabled={rowBusy}
                             onClick={() => void demoteKlineToPaper(inst)}
                           >
                             {t('降级模拟', 'To Paper')}
@@ -514,6 +587,7 @@ export default function InstancesPage({
                         <button
                           type="button"
                           className="btn btn-xs"
+                          disabled={rowBusy}
                           onClick={() => toggleEnabled(inst)}
                         >
                           {inst.enabled ? t('停用', 'Stop') : t('启用', 'Start')}
@@ -521,6 +595,7 @@ export default function InstancesPage({
                         <button
                           type="button"
                           className="btn btn-xs"
+                          disabled={rowBusy}
                           onClick={() => (kp ? setEditingKlineInst(inst) : onOpenEditInstance(inst))}
                         >
                           {t('参数', 'Edit')}
@@ -528,6 +603,7 @@ export default function InstancesPage({
                         <button
                           type="button"
                           className="btn btn-xs btn-danger"
+                          disabled={rowBusy}
                           onClick={() => deleteInstance(inst)}
                         >
                           {t('删除', 'Delete')}

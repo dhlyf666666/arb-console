@@ -1,6 +1,8 @@
 /**
  * 日常事前风控限额单页（`adm-risk`）：
- * 从 `GET /api/admin/config` 读取完整 `RiskConfig`，1:1 对齐 `max_daily_drawdown_usd` 等全量字段后提交 `PUT /api/admin/config/risk`。
+ * 从 `GET /api/admin/config` 读取权威 `RiskConfig`，提交 `PUT /api/admin/config/risk`。
+ * 安全红线（Fail-Closed）：配置拉取失败或尚未完成水合时展示明确错误告警横幅并硬锁禁用「保存」按钮，
+ * 严禁静默吞错后用前端硬编码默认值覆写生产风控限额。
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -24,26 +26,39 @@ export default function DailyRiskLimitsPage({
   const risk = state?.risk;
 
   const [loadedRiskCfg, setLoadedRiskCfg] = useState<RiskConfig | null>(null);
+  const [configHydrated, setConfigHydrated] = useState(false);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  const [maxOrderUsd, setMaxOrderUsd] = useState(String(risk?.max_order_notional_usd ?? 250));
+  const [maxOrderUsd, setMaxOrderUsd] = useState(String(risk?.max_order_notional_usd ?? ''));
   const [maxExposureUsd, setMaxExposureUsd] = useState(
-    String(risk?.max_total_exposure_usd ?? 3000)
+    String(risk?.max_total_exposure_usd ?? '')
   );
   const [maxDailyDrawdownUsd, setMaxDailyDrawdownUsd] = useState(
-    String(risk?.max_daily_drawdown_usd ?? risk?.max_daily_loss_usd ?? 500)
+    String(risk?.max_daily_drawdown_usd ?? risk?.max_daily_loss_usd ?? '')
   );
-  const [maxConsecFail, setMaxConsecFail] = useState(String(risk?.max_consecutive_failures ?? 3));
+  const [maxConsecFail, setMaxConsecFail] = useState(String(risk?.max_consecutive_failures ?? ''));
   const [maxStalenessMs, setMaxStalenessMs] = useState(
-    String(risk?.max_book_staleness_ms ?? 2500)
+    String(risk?.max_book_staleness_ms ?? '')
   );
-  const [maxInventorySkewPct, setMaxInventorySkewPct] = useState('78');
-  const [cooldownMs, setCooldownMs] = useState(String(risk?.cooldown_ms_per_route ?? 500));
+  const [maxInventorySkewPct, setMaxInventorySkewPct] = useState('');
+  const [cooldownMs, setCooldownMs] = useState(String(risk?.cooldown_ms_per_route ?? ''));
   const [busy, setBusy] = useState(false);
 
   const loadFullRiskConfig = useCallback(async () => {
+    setLoadingConfig(true);
     try {
       const bundle = await fetchAdminConfigBundle(apiConfig);
-      if (!bundle.config?.risk) return;
+      if (!bundle.config?.risk) {
+        setConfigHydrated(false);
+        setLoadError(
+          t(
+            '服务端返回的风控配置缺失 risk 字段，已锁定保存以防默认参数覆写生产限额',
+            'Risk config payload missing from server response; saving is locked'
+          )
+        );
+        return;
+      }
       const r = bundle.config.risk;
       setLoadedRiskCfg(r);
       setMaxOrderUsd(String(r.max_order_notional_usd));
@@ -53,17 +68,32 @@ export default function DailyRiskLimitsPage({
       setMaxStalenessMs(String(r.max_book_staleness_ms));
       setMaxInventorySkewPct(String(r.max_inventory_skew_pct));
       setCooldownMs(String(r.cooldown_ms_per_route));
-    } catch {
-      // 使用实时快照默认值回退
+      setConfigHydrated(true);
+      setLoadError(null);
+    } catch (err) {
+      setConfigHydrated(false);
+      setLoadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingConfig(false);
     }
-  }, [apiConfig]);
+  }, [apiConfig, t]);
 
   useEffect(() => {
     void loadFullRiskConfig();
   }, [loadFullRiskConfig]);
 
+  const saveLocked = busy || loadingConfig || !configHydrated || loadError !== null;
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!configHydrated || loadError !== null) {
+      onToast(
+        t('当前风控配置尚未成功加载，禁止覆写保存', 'Cannot save before authoritative risk config is loaded'),
+        true
+      );
+      return;
+    }
+
     const ord = parseStrictFiniteNumber(maxOrderUsd);
     const exp = parseStrictFiniteNumber(maxExposureUsd);
     const drawdown = parseStrictFiniteNumber(maxDailyDrawdownUsd);
@@ -121,52 +151,66 @@ export default function DailyRiskLimitsPage({
   };
 
   return (
-    <section id="view-adm-risk">
+    <section id="view-adm-risk" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {loadError ? (
+        <div className="alert-banner tone-neg" role="alert">
+          <span>
+            <strong>{t('风控配置拉取失败（已硬锁禁止保存）：', 'Risk Config Fetch Failed (Save Locked): ')}</strong>
+            {loadError}
+          </span>
+          <button type="button" className="btn btn-xs" onClick={() => void loadFullRiskConfig()}>
+            {t('重试加载', 'Retry')}
+          </button>
+        </div>
+      ) : null}
+
       <form className="panel" onSubmit={handleSave}>
         <div className="panel-header">
           <h3 className="panel-title">{t('日常交易员级事前风控阈值', 'Operator Pre-Trade Risk Limits')}</h3>
-          <button type="submit" className="btn btn-xs btn-primary" disabled={busy}>
+          <button type="submit" className="btn btn-xs btn-primary" disabled={saveLocked}>
             {busy ? t('保存中...', 'Saving...') : t('热更新风控限额', 'Apply Risk Limits')}
           </button>
         </div>
         <div className="panel-body form-grid">
           <div className="field">
             <label>{t('单笔最大委托金额 (USD)', 'Max Single Order Notional (USD)')}</label>
-            <input className="mono" type="number" value={maxOrderUsd} onChange={(e) => setMaxOrderUsd(e.target.value)} />
+            <input className="mono" type="number" disabled={!configHydrated} value={maxOrderUsd} onChange={(e) => setMaxOrderUsd(e.target.value)} />
           </div>
           <div className="field">
             <label>{t('全局最大在途总敞口 (USD)', 'Max Total Exposure (USD)')}</label>
-            <input className="mono" type="number" value={maxExposureUsd} onChange={(e) => setMaxExposureUsd(e.target.value)} />
+            <input className="mono" type="number" disabled={!configHydrated} value={maxExposureUsd} onChange={(e) => setMaxExposureUsd(e.target.value)} />
           </div>
           <div className="field">
             <label>{t('单日最大回撤自动熔断线 (USD)', 'Max Daily Drawdown Stop (USD)')}</label>
             <input
               className="mono"
               type="number"
+              disabled={!configHydrated}
               value={maxDailyDrawdownUsd}
               onChange={(e) => setMaxDailyDrawdownUsd(e.target.value)}
             />
           </div>
           <div className="field">
             <label>{t('连续单腿失败熔断次数', 'Max Consecutive Leg Failures')}</label>
-            <input className="mono" type="number" value={maxConsecFail} onChange={(e) => setMaxConsecFail(e.target.value)} />
+            <input className="mono" type="number" disabled={!configHydrated} value={maxConsecFail} onChange={(e) => setMaxConsecFail(e.target.value)} />
           </div>
           <div className="field">
             <label>{t('最大盘口陈旧容忍度 (ms)', 'Max Book Staleness (ms)')}</label>
-            <input className="mono" type="number" value={maxStalenessMs} onChange={(e) => setMaxStalenessMs(e.target.value)} />
+            <input className="mono" type="number" disabled={!configHydrated} value={maxStalenessMs} onChange={(e) => setMaxStalenessMs(e.target.value)} />
           </div>
           <div className="field">
             <label>{t('库存偏斜告警阈值 (%)', 'Max Inventory Skew (%)')}</label>
             <input
               className="mono"
               type="number"
+              disabled={!configHydrated}
               value={maxInventorySkewPct}
               onChange={(e) => setMaxInventorySkewPct(e.target.value)}
             />
           </div>
           <div className="field">
             <label>{t('单路由发单冷却间隔 (ms)', 'Per-Route Cooldown (ms)')}</label>
-            <input className="mono" type="number" value={cooldownMs} onChange={(e) => setCooldownMs(e.target.value)} />
+            <input className="mono" type="number" disabled={!configHydrated} value={cooldownMs} onChange={(e) => setCooldownMs(e.target.value)} />
           </div>
         </div>
       </form>

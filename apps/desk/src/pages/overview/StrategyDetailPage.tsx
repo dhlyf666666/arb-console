@@ -11,6 +11,7 @@ import {
   StrategyTitle,
   bpsToPctText,
   classifyExecutionKind,
+  countDeduplicatedOpenPositions,
   fmtDateTime,
   fmtNum,
   fmtTime,
@@ -125,7 +126,9 @@ export default function StrategyDetailPage({
 
   const executions = item.recent_executions ?? [];
   const candidates = item.recent_candidates ?? [];
-  const totalOpenCount = scope.usesPerp ? reconciled.groups.length + scopedPerpPositions.length : 0;
+  const totalOpenCount = scope.usesPerp
+    ? countDeduplicatedOpenPositions(myHedges, scopedPerpPositions)
+    : 0;
   const showHedgePanel = !scope.unhedgedPerpOnly || reconciled.groups.length > 0;
 
   const tabs = [
@@ -206,7 +209,8 @@ export default function StrategyDetailPage({
                           {p.direction} · {trimQuantityZeros(p.quantity)}
                         </td>
                         <td className="mono">
-                          ${fmtNum(p.entry_price ?? 0, 4)} / ${fmtNum(p.mark_price ?? 0, 4)}
+                          {p.entry_price != null ? `$${fmtNum(p.entry_price, 4)}` : '—'} /{' '}
+                          {p.mark_price != null ? `$${fmtNum(p.mark_price, 4)}` : '—'}
                         </td>
                         <td className="amount mono">
                           <PnlAmount value={p.unrealized_pnl_usd} />
@@ -505,7 +509,7 @@ export default function StrategyDetailPage({
                         </td>
                         <td className="amount mono">
                           <div>
-                            {fmtNum(tr.fee ?? 0, 5)} {tr.fee_asset || 'USD'}
+                            {tr.fee != null ? `${fmtNum(tr.fee, 5)} ${tr.fee_asset || 'USD'}` : '—'}
                           </div>
                           {tr.realized_pnl_usd != null ? (
                             <div><PnlAmount value={tr.realized_pnl_usd} /></div>

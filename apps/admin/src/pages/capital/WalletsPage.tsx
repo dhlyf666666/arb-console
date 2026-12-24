@@ -1,15 +1,15 @@
 /**
  * 多所资产库存、充提健康度与组合调仓/平仓管理单页（`adm-wallets`）：
- * 对齐 `POST /api/admin/catalog/wallet-status`（`{ exchange, symbol_or_asset, deposit_enabled, withdraw_enabled }`）
- * 及组合接口 `/api/admin/portfolio/balance`、`/api/admin/portfolio/rebalance`、`/api/admin/portfolio/reset`、`/api/admin/positions/:id/close`。
+ * 1. 全量不可逆资金/平仓/调拨动作配备二次确认弹窗与 `busy` 防连点互斥锁。
+ * 2. 未水合钱包权益与保证金诚实展示 `'—'`，严禁用 `?? 0` 伪装成 `$0.00`。
  */
 
 import React, { useState } from 'react';
 import {
   fmtNum,
-  fmtSignedUsd,
   fmtUsd,
   parseStrictFiniteNumber,
+  PnlAmount,
   useI18n,
   usePageTab,
 } from '@arb/web-core';
@@ -44,9 +44,11 @@ export default function WalletsPage({
   const [rebTo, setRebTo] = useState<ExchangeId>('hyperliquid');
   const [rebAsset, setRebAsset] = useState('USDT');
   const [rebAmount, setRebAmount] = useState('1000');
+  const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const wallets = state?.wallets ?? [];
+  const wallets = state?.wallets;
   const openPositions = (state?.positions ?? []).filter((p) => p.status === 'open');
+  const isBusy = busyKey !== null;
 
   const updateWalletChannelStatus = async (
     exchange: ExchangeId,
@@ -54,6 +56,25 @@ export default function WalletsPage({
     depositEnabled: boolean,
     withdrawEnabled: boolean
   ) => {
+    if (isBusy) return;
+    if (!depositEnabled || !withdrawEnabled) {
+      const ok = await onRequestConfirm({
+        title: t('确认标记币种停充提护盾', 'Confirm Freezing Asset D/W Shield'),
+        subject: {
+          label: t('交易所 / 币种', 'Exchange / Asset'),
+          value: `${exchange.toUpperCase()} · ${symbolOrAsset}`,
+        },
+        message: t(
+          '标为停充提后，跨所现货策略将自动规避该场所该币种的开仓路由。确定继续吗？',
+          'Freezing D/W blocks cross-venue spot routing into this asset on the selected exchange. Proceed?'
+        ),
+        confirmLabel: t('确认标为停充提', 'Freeze D/W'),
+        danger: true,
+      });
+      if (!ok) return;
+    }
+
+    setBusyKey(`dw:${exchange}:${symbolOrAsset}`);
     try {
       await adminApiFetch(apiConfig, '/api/admin/catalog/wallet-status', {
         method: 'POST',
@@ -68,22 +89,42 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleSetBalance = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     const amt = parseStrictFiniteNumber(balAmount);
     if (amt === null || amt < 0) {
       onToast(t('余额必须为非负有效数字', 'Balance amount must be non-negative'), true);
       return;
     }
+    const cleanAsset = balAsset.trim().toUpperCase();
+    const ok = await onRequestConfirm({
+      title: t('确认覆写仿真账户现货余额', 'Confirm Updating Paper Spot Balance'),
+      subject: {
+        label: t('目标资产', 'Target Balance'),
+        value: `${balEx.toUpperCase()} · ${amt} ${cleanAsset}`,
+      },
+      message: t(
+        `确定将 ${balEx.toUpperCase()} 的 ${cleanAsset} 仿真余额覆写为 ${amt} 吗？`,
+        `Overwrite ${balEx.toUpperCase()} ${cleanAsset} paper balance to ${amt}?`
+      ),
+      confirmLabel: t('确认应用余额', 'Apply Balance'),
+      danger: false,
+    });
+    if (!ok) return;
+
+    setBusyKey('set-balance');
     try {
       await adminApiFetch(apiConfig, '/api/admin/portfolio/balance', {
         method: 'POST',
         body: JSON.stringify({
           exchange: balEx,
-          asset: balAsset.trim().toUpperCase(),
+          asset: cleanAsset,
           amount: amt,
         }),
       });
@@ -91,23 +132,43 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleRebalance = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isBusy) return;
     const amt = parseStrictFiniteNumber(rebAmount);
     if (amt === null || amt <= 0) {
       onToast(t('调仓金额必须大于 0', 'Rebalance amount must be positive'), true);
       return;
     }
+    const cleanAsset = rebAsset.trim().toUpperCase();
+    const ok = await onRequestConfirm({
+      title: t('确认跨所资产调拨', 'Confirm Cross-Venue Portfolio Rebalance'),
+      subject: {
+        label: t('调拨路径与数量', 'Rebalance Route'),
+        value: `${rebFrom.toUpperCase()} → ${rebTo.toUpperCase()} · ${amt} ${cleanAsset}`,
+      },
+      message: t(
+        `将从 ${rebFrom.toUpperCase()} 扣减并调拨 ${amt} ${cleanAsset} 至 ${rebTo.toUpperCase()}。确定继续吗？`,
+        `Transfer ${amt} ${cleanAsset} from ${rebFrom.toUpperCase()} to ${rebTo.toUpperCase()}?`
+      ),
+      confirmLabel: t('确认执行调拨', 'Execute Rebalance'),
+      danger: false,
+    });
+    if (!ok) return;
+
+    setBusyKey('rebalance');
     try {
       await adminApiFetch(apiConfig, '/api/admin/portfolio/rebalance', {
         method: 'POST',
         body: JSON.stringify({
           from_exchange: rebFrom,
           to_exchange: rebTo,
-          asset: rebAsset.trim().toUpperCase(),
+          asset: cleanAsset,
           amount: amt,
         }),
       });
@@ -115,10 +176,13 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleResetPortfolio = async () => {
+    if (isBusy) return;
     const ok = await onRequestConfirm({
       title: t('确认重置仿真组合资金池', 'Reset Paper Portfolio'),
       message: t('将恢复默认初始仿真余额并清空虚拟持仓。是否继续？', 'Restore default paper balances?'),
@@ -127,6 +191,7 @@ export default function WalletsPage({
     });
     if (!ok) return;
 
+    setBusyKey('reset-portfolio');
     try {
       await adminApiFetch(apiConfig, '/api/admin/portfolio/reset', {
         method: 'POST',
@@ -136,10 +201,13 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleClosePosition = async (id: string, symbol?: string) => {
+    if (isBusy) return;
     const ok = await onRequestConfirm({
       title: t('确认单笔对冲持仓平仓', 'Confirm Closing Hedged Position'),
       subject: {
@@ -159,6 +227,7 @@ export default function WalletsPage({
     });
     if (!ok) return;
 
+    setBusyKey(`close:${id}`);
     try {
       await adminApiFetch(
         apiConfig,
@@ -169,10 +238,13 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleCloseAllPositions = async () => {
+    if (isBusy) return;
     const ok = await onRequestConfirm({
       title: t('确认一键平仓全部组合持仓', 'Confirm Close All Positions'),
       subject: {
@@ -192,6 +264,7 @@ export default function WalletsPage({
     });
     if (!ok) return;
 
+    setBusyKey('close-all');
     try {
       await adminApiFetch(apiConfig, '/api/admin/positions/close-all', {
         method: 'POST',
@@ -201,10 +274,25 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleSettleFunding = async () => {
+    if (isBusy) return;
+    const ok = await onRequestConfirm({
+      title: t('确认触发资金费结算入账', 'Confirm Settling Funding'),
+      message: t(
+        '将立即按最新永续资金费率快照同步结算在途对冲组合资金费。确定执行吗？',
+        'Settle accrued perpetual funding across open hedged positions now?'
+      ),
+      confirmLabel: t('确认结算', 'Settle Funding'),
+      danger: false,
+    });
+    if (!ok) return;
+
+    setBusyKey('settle-funding');
     try {
       await adminApiFetch(apiConfig, '/api/admin/positions/settle-funding', {
         method: 'POST',
@@ -214,6 +302,8 @@ export default function WalletsPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -223,6 +313,7 @@ export default function WalletsPage({
     ['positions', `${t('在途组合持仓与资金费结算', 'Positions & Funding')} (${openPositions.length})`],
   ] as const;
   const [tab, setTab] = usePageTab(tabs);
+
   return (
     <section id="view-adm-wallets" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="segmented" role="tablist">
@@ -243,17 +334,19 @@ export default function WalletsPage({
 
       {tab === 'wallets' ? (
         <div className="grid-3">
-          {wallets.length > 0 ? (
+          {wallets && wallets.length > 0 ? (
             wallets.map((w) => (
               <div key={w.account_id ? `${w.exchange}-${w.account_id}` : w.exchange} className="panel">
                 <div className="panel-header">
                   <h3 className="panel-title">{w.exchange.toUpperCase()}</h3>
-                  <span className="mono pos">{fmtUsd(w.estimated_total_usd ?? 0, 2)}</span>
+                  <span className="mono pos">
+                    {fmtUsd(w.estimated_total_usd ?? w.estimated_equity_usd, 2)}
+                  </span>
                 </div>
                 <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div className="muted" style={{ fontSize: 'var(--text-caption-1)' }}>
                     {t('合约可用保证金: ', 'Perp Collateral: ')}
-                    <strong className="mono">{fmtUsd(w.perp_collateral_usdt ?? 0, 2)}</strong>
+                    <strong className="mono">{fmtUsd(w.perp_collateral_usdt, 2)}</strong>
                   </div>
 
                   {Object.entries(w.spot_balances || {}).map(([asset, amt]) => (
@@ -275,6 +368,7 @@ export default function WalletsPage({
                         <button
                           type="button"
                           className="btn btn-xs"
+                          disabled={isBusy}
                           onClick={() => updateWalletChannelStatus(w.exchange, asset, false, false)}
                         >
                           {t('标为停充提', 'Freeze D/W')}
@@ -282,6 +376,7 @@ export default function WalletsPage({
                         <button
                           type="button"
                           className="btn btn-xs btn-tinted"
+                          disabled={isBusy}
                           onClick={() => updateWalletChannelStatus(w.exchange, asset, true, true)}
                         >
                           {t('恢复正常', 'Restore D/W')}
@@ -295,7 +390,9 @@ export default function WalletsPage({
           ) : (
             <div className="panel">
               <div className="panel-body muted">
-                {t('等待钱包资产余额同步...', 'Waiting for exchange wallet balance sync...')}
+                {wallets === undefined
+                  ? t('等待钱包资产余额同步...', 'Waiting for exchange wallet balance sync...')
+                  : t('当前暂无已水合的交易所钱包记录', 'No wallet records available')}
               </div>
             </div>
           )}
@@ -307,7 +404,12 @@ export default function WalletsPage({
           <form className="panel" onSubmit={handleSetBalance}>
             <div className="panel-header">
               <h3 className="panel-title">{t('设置仿真现货余额', 'Set Paper Spot Balance')}</h3>
-              <button type="button" className="btn btn-xs btn-danger" onClick={handleResetPortfolio}>
+              <button
+                type="button"
+                className="btn btn-xs btn-danger"
+                disabled={isBusy}
+                onClick={handleResetPortfolio}
+              >
                 {t('重置全部仿真资金', 'Reset Portfolio')}
               </button>
             </div>
@@ -338,8 +440,10 @@ export default function WalletsPage({
               </div>
             </div>
             <div className="panel-body" style={{ paddingTop: 0 }}>
-              <button type="submit" className="btn btn-xs btn-primary">
-                {t('应用余额', 'Update Balance')}
+              <button type="submit" className="btn btn-xs btn-primary" disabled={isBusy}>
+                {busyKey === 'set-balance'
+                  ? t('更新中...', 'Updating...')
+                  : t('应用余额', 'Update Balance')}
               </button>
             </div>
           </form>
@@ -385,8 +489,10 @@ export default function WalletsPage({
               </div>
             </div>
             <div className="panel-body" style={{ paddingTop: 0 }}>
-              <button type="submit" className="btn btn-xs btn-primary">
-                {t('执行跨所调拨', 'Execute Rebalance')}
+              <button type="submit" className="btn btn-xs btn-primary" disabled={isBusy}>
+                {busyKey === 'rebalance'
+                  ? t('调拨中...', 'Rebalancing...')
+                  : t('执行跨所调拨', 'Execute Rebalance')}
               </button>
             </div>
           </form>
@@ -398,10 +504,20 @@ export default function WalletsPage({
           <div className="panel-header">
             <h3 className="panel-title">{t('在途对冲组合持仓与资金费结算', 'Open Hedged Positions & Funding Settlement')}</h3>
             <div style={{ display: 'flex', gap: 8 }}>
-              <button type="button" className="btn btn-xs" onClick={handleSettleFunding}>
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={isBusy}
+                onClick={handleSettleFunding}
+              >
                 {t('结算资金费', 'Settle Funding')}
               </button>
-              <button type="button" className="btn btn-xs btn-danger" onClick={handleCloseAllPositions}>
+              <button
+                type="button"
+                className="btn btn-xs btn-danger"
+                disabled={isBusy || openPositions.length === 0}
+                onClick={handleCloseAllPositions}
+              >
                 {t('一键全部平仓', 'Close All')}
               </button>
             </div>
@@ -428,21 +544,22 @@ export default function WalletsPage({
                         {p.exchange.toUpperCase()} → {(p.short_exchange || p.exchange).toUpperCase()}
                       </td>
                       <td className="mono">
-                        {p.base_qty} · {fmtUsd(p.notional_usd ?? 0, 2)}
+                        {p.base_qty} · {fmtUsd(p.notional_usd, 2)}
                       </td>
                       <td className="mono">
-                        <span className={Number(p.net_pnl_usd ?? 0) >= 0 ? 'pos' : 'neg'}>
-                          {fmtSignedUsd(p.net_pnl_usd ?? 0, 4)}
-                        </span>
+                        <PnlAmount value={p.net_pnl_usd} />
                         {p.current_apr_pct != null ? ` · ${fmtNum(p.current_apr_pct, 2)}%` : ''}
                       </td>
                       <td>
                         <button
                           type="button"
                           className="btn btn-xs btn-danger"
+                          disabled={isBusy}
                           onClick={() => handleClosePosition(p.id, p.symbol)}
                         >
-                          {t('单笔平仓', 'Close')}
+                          {busyKey === `close:${p.id}`
+                            ? t('平仓中...', 'Closing...')
+                            : t('单笔平仓', 'Close')}
                         </button>
                       </td>
                     </tr>

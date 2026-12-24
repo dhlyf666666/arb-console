@@ -1,6 +1,7 @@
 /**
  * 量化特征仓（50 列 Snappy Parquet）、专职采集舰队（`arb-data-node`）与 OSS 归档管控单页（`adm-quant`）：
- * 对齐 `GET /api/admin/quant/feature-store`、`GET /api/admin/quant/lake/presign` 与 `POST /api/admin/quant/auto-train`。
+ * 1. 全面对齐 `@arb/web-core` Apple HIG 标准语义标签类（`tag` / `tag-positive` / `tag-warning` / `tag-negative`），零孤儿 `.badge-*` 样式。
+ * 2. 闭环一次性短效 `?ticket=` Parquet 下载鉴权链路、防连点票据竞争互斥锁与明确错误提示。
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -18,22 +19,41 @@ import type {
 function watermarkLabel(
   wm: DiskWatermarkStateView | undefined,
   t: (zh: string, en: string) => string
-): { text: string; badgeClass: string } {
+): { text: string; tagClass: string } {
   if (wm === 'critical_pause_tape') {
-    return { text: t('≥85% 已熔断暂停录盘口', '≥85% Tape Paused'), badgeClass: 'badge badge-err' };
+    return {
+      text: t('≥85% 已熔断暂停录盘口', '≥85% Tape Paused'),
+      tagClass: 'tag tag-negative',
+    };
   }
   if (wm === 'elevated_evict_verified') {
-    return { text: t('70% 提前回收已验签分片', '70% Evicting Verified'), badgeClass: 'badge badge-warn' };
+    return {
+      text: t('70% 提前回收已验签分片', '70% Evicting Verified'),
+      tagClass: 'tag tag-warning',
+    };
   }
-  return { text: t('正常 (<70%)', 'Normal (<70%)'), badgeClass: 'badge badge-ok' };
+  return { text: t('正常 (<70%)', 'Normal (<70%)'), tagClass: 'tag tag-positive' };
 }
 
 function fmtSizeMb(bytes: number | undefined): string {
-  const b = bytes ?? 0;
-  if (b >= 1024 * 1024) {
-    return `${fmtNum(b / (1024 * 1024), 2)} MB`;
+  if (bytes === undefined || bytes === null) return '—';
+  if (bytes >= 1024 * 1024) {
+    return `${fmtNum(bytes / (1024 * 1024), 2)} MB`;
   }
-  return `${fmtNum(b / 1024, 1)} KB`;
+  return `${fmtNum(bytes / 1024, 1)} KB`;
+}
+
+function triggerBrowserDownload(url: string, fileName: string, openInNewTab = false): void {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  if (openInNewTab) {
+    link.target = '_blank';
+  }
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 export default function QuantMlPage({
@@ -50,7 +70,9 @@ export default function QuantMlPage({
   const { t } = useI18n();
   const [fetchedStore, setFetchedStore] = useState<FeatureStoreStatusView | null>(null);
   const [fetchedLake, setFetchedLake] = useState<DataLakeStatusView | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [downloadingKey, setDownloadingKey] = useState<string | null>(null);
 
   const loadFeatureStore = useCallback(async () => {
     try {
@@ -65,8 +87,9 @@ export default function QuantMlPage({
       if (res.data_lake) {
         setFetchedLake(res.data_lake);
       }
-    } catch {
-      // 回退至实时状态快照
+      setLoadError(null);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : String(err));
     }
   }, [apiConfig]);
 
@@ -80,6 +103,7 @@ export default function QuantMlPage({
   const wmBadge = watermarkLabel(lake?.watermark_state, t);
 
   const triggerTrain = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await adminApiFetch(apiConfig, '/api/admin/quant/auto-train', {
@@ -101,65 +125,102 @@ export default function QuantMlPage({
     }
   };
 
+  /**
+   * 申请一次性短效鉴权 Ticket 并拼接 `?ticket=` 查询参数触发 Parquet 分片下载。
+   */
   const downloadParquetFile = async (fileName: string) => {
+    const cleanName = String(fileName || '').trim();
+    if (!cleanName) {
+      onToast(t('Parquet 分片文件名为空，无法下载', 'Parquet file name is empty'), true);
+      return;
+    }
+    if (downloadingKey !== null) return;
+    setDownloadingKey(cleanName);
     try {
-      const ticketRes = await adminApiFetch<{ ok: boolean; ticket: string }>(
-        apiConfig,
-        '/api/auth/ws-ticket',
-        { method: 'POST', body: '{}' }
-      );
       const originCheck = validateAdminApiOriginInput(apiConfig.apiOrigin);
       if (!originCheck.ok) {
         throw new Error(originCheck.error);
       }
-      const downloadUrl = `${originCheck.origin}/api/admin/quant/feature-store/download/${encodeURIComponent(
-        fileName
-      )}?ticket=${encodeURIComponent(ticketRes.ticket)}`;
-      const link = document.createElement('a');
-      link.href = downloadUrl;
-      link.download = fileName;
-      link.rel = 'noopener';
-      link.click();
-      onToast(t(`已开始下载特征分片 ${fileName}`, `Downloading ${fileName}`));
+      const ticketRes = await adminApiFetch<{ ok?: boolean; ticket?: string }>(
+        apiConfig,
+        '/api/auth/ws-ticket',
+        { method: 'POST', body: '{}' }
+      );
+      const ticket = typeof ticketRes?.ticket === 'string' ? ticketRes.ticket.trim() : '';
+      if (!ticket) {
+        throw new Error(
+          t('一次性下载票据签发失败（未返回有效 ticket）', 'Failed to obtain one-time download ticket')
+        );
+      }
+      const downloadUrl = `${
+        originCheck.origin
+      }/api/admin/quant/feature-store/download/${encodeURIComponent(
+        cleanName
+      )}?ticket=${encodeURIComponent(ticket)}`;
+      triggerBrowserDownload(downloadUrl, cleanName, false);
+      onToast(t(`已签发短效票据并开始下载特征分片 ${cleanName}`, `Downloading ${cleanName}`));
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setDownloadingKey(null);
     }
   };
 
   const downloadLakeObject = async (obj: LakeArchivedObjectView) => {
+    if (downloadingKey !== null) return;
+    setDownloadingKey(obj.object_key);
     try {
-      const res = await adminApiFetch<{ ok: boolean; url: string; expires_in_secs: number }>(
+      const res = await adminApiFetch<{ ok?: boolean; url?: string; expires_in_secs?: number }>(
         apiConfig,
         `/api/admin/quant/lake/presign?key=${encodeURIComponent(obj.object_key)}`
       );
-      const link = document.createElement('a');
-      link.href = res.url;
-      link.download = obj.file_name;
-      link.rel = 'noopener';
-      link.target = '_blank';
-      link.click();
+      if (!res?.url) {
+        throw new Error(t('OSS 预签名下载链接为空', 'Empty OSS presigned URL'));
+      }
+      triggerBrowserDownload(res.url, obj.file_name, true);
       onToast(
         t(
-          `已签发 ${res.expires_in_secs}s OSS 预签名直链下载 ${obj.file_name}`,
-          `Issued ${res.expires_in_secs}s OSS presigned URL for ${obj.file_name}`
+          `已签发 ${res.expires_in_secs ?? 60}s OSS 预签名直链下载 ${obj.file_name}`,
+          `Issued ${res.expires_in_secs ?? 60}s OSS presigned URL for ${obj.file_name}`
         )
       );
-    } catch {
-      await downloadParquetFile(obj.file_name);
+      setDownloadingKey(null);
+    } catch (presignErr) {
+      setDownloadingKey(null);
+      if (obj.dataset === 'feature_store' && obj.file_name) {
+        await downloadParquetFile(obj.file_name);
+      } else {
+        onToast(
+          presignErr instanceof Error ? presignErr.message : String(presignErr),
+          true
+        );
+      }
     }
   };
 
   return (
     <section id="view-adm-quant" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {loadError && !store && !lake ? (
+        <div className="alert-banner tone-warn" role="status">
+          <span>
+            {t('量化特征仓接口读取失败：', 'Feature store fetch warning: ')}
+            {loadError}
+          </span>
+          <button type="button" className="btn btn-xs" onClick={() => void loadFeatureStore()}>
+            {t('重试', 'Retry')}
+          </button>
+        </div>
+      ) : null}
+
       <div className="kpi-grid">
         <div className="kpi-card">
           <span className="kpi-label">
             {t('50 列 Parquet 成熟落盘样本数', 'Flushed Parquet Samples')}
           </span>
-          <div className="kpi-value">{store?.matured_rows_flushed_total ?? 0}</div>
+          <div className="kpi-value">{store?.matured_rows_flushed_total ?? '—'}</div>
           <div className="kpi-sub">
             {t('待对齐窗口: ', 'Pending Horizon: ')}
-            {store?.pending_alignment_rows ?? 0} · {store?.parquet_files_count ?? 0}{' '}
+            {store?.pending_alignment_rows ?? '—'} · {store?.parquet_files_count ?? '—'}{' '}
             {t('个分片文件', 'files')}
           </div>
         </div>
@@ -168,7 +229,9 @@ export default function QuantMlPage({
             {t('当前激活 GBDT 模型代数', 'Active GBDT Generation')}
           </span>
           <div className="kpi-value">
-            Gen #{Math.max(ml?.active_generation ?? 0, lake?.active_gbdt_generation ?? 0)}
+            {ml?.active_generation !== undefined || lake?.active_gbdt_generation !== undefined
+              ? `Gen #${Math.max(ml?.active_generation ?? 0, lake?.active_gbdt_generation ?? 0)}`
+              : '—'}
           </div>
           <div className="kpi-sub">
             {ml?.gate_passed
@@ -206,7 +269,7 @@ export default function QuantMlPage({
                 'OSS Data Lake & Dedicated Ingestion Nodes'
               )}
             </h3>
-            <span className={wmBadge.badgeClass}>{wmBadge.text}</span>
+            <span className={wmBadge.tagClass}>{wmBadge.text}</span>
           </div>
           <span className="mono muted" style={{ fontSize: 12 }}>
             {lake?.oss_enabled
@@ -216,10 +279,10 @@ export default function QuantMlPage({
             {t('97 列 Top-20 + ±10~100bps 剖面', '97-col Top-20 + ±10~100bps')}
             {' · '}
             {t('在线节点 ', 'Online ')}
-            {lake?.online_data_nodes ?? 0}
+            {lake?.online_data_nodes ?? '—'}
             {' · '}
             {t('已归档 ', 'Archived ')}
-            {lake?.total_uploaded_objects ?? 0} ({fmtSizeMb(lake?.total_uploaded_bytes)})
+            {lake?.total_uploaded_objects ?? '—'} ({fmtSizeMb(lake?.total_uploaded_bytes)})
             {' · '}
             {t('待传 ', 'Spool ')}
             {fmtSizeMb(lake?.total_spool_pending_bytes)}
@@ -255,7 +318,8 @@ export default function QuantMlPage({
                       </td>
                       <td className="mono">
                         {node.crc64_verified_total} ({fmtSizeMb(node.uploaded_bytes_total)}) ·{' '}
-                        {fmtNum(node.disk_used_pct, 1)}% <span className={nw.badgeClass}>{nw.text}</span>
+                        {fmtNum(node.disk_used_pct, 1)}%{' '}
+                        <span className={nw.tagClass}>{nw.text}</span>
                       </td>
                     </tr>
                   );
@@ -279,8 +343,8 @@ export default function QuantMlPage({
         <div className="panel-header">
           <h3 className="panel-title">
             {t(
-              'OSS 已验签归档对象与 60s 预签名下载',
-              'Verified OSS Lake Objects & 60s Presigned Downloads'
+              'OSS 已验签归档对象与短效票据安全下载',
+              'Verified OSS Lake Objects & Ticketed Parquet Downloads'
             )}
           </h3>
           <button
@@ -309,11 +373,11 @@ export default function QuantMlPage({
                 (lake?.recent_objects ?? []).map((obj) => (
                   <tr key={obj.object_key}>
                     <td className="mono">
-                      <span className="badge">{obj.dataset}</span> {obj.file_name}
+                      <span className="tag tag-cyan">{obj.dataset}</span> {obj.file_name}
                     </td>
                     <td className="mono">
                       {obj.rows_count} ·{' '}
-                      <span className={obj.verified_on_oss ? 'badge badge-ok' : 'badge badge-warn'}>
+                      <span className={obj.verified_on_oss ? 'tag tag-positive' : 'tag tag-warning'}>
                         {obj.verified_on_oss ? 'CRC64 OK' : t('待验签', 'Pending')}
                       </span>
                     </td>
@@ -324,9 +388,12 @@ export default function QuantMlPage({
                       <button
                         type="button"
                         className="btn btn-xs btn-tinted"
+                        disabled={downloadingKey !== null}
                         onClick={() => downloadLakeObject(obj)}
                       >
-                        {t('下载预签名直链', 'Download URL')}
+                        {downloadingKey === obj.object_key
+                          ? t('签发票据...', 'Issuing...')
+                          : t('下载预签名直链', 'Download URL')}
                       </button>
                     </td>
                   </tr>
@@ -343,9 +410,12 @@ export default function QuantMlPage({
                       <button
                         type="button"
                         className="btn btn-xs btn-tinted"
+                        disabled={downloadingKey !== null}
                         onClick={() => downloadParquetFile(f.file_name)}
                       >
-                        {t('下载 Parquet', 'Download')}
+                        {downloadingKey === f.file_name
+                          ? t('签发票据...', 'Issuing...')
+                          : t('下载 Parquet', 'Download')}
                       </button>
                     </td>
                   </tr>

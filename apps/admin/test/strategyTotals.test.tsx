@@ -69,7 +69,7 @@ describe('管理端策略累计已实现盈亏', () => {
     expect(screen.getByText(/执行 — 笔/)).toBeTruthy();
   });
 
-  it('合计遵循列表四位小数精度，跨阶段和排列变化保留已实现记录', () => {
+  it('合计先以全精度定点 BigInt 跨策略求和，最后在渲染边界单次四舍五入，消除逐行前置舍入漂移', () => {
     const rows: StrategyInstance[] = [
       { ...instance(0, '0.00005'), stage: 'shadow_paper' },
       { ...instance(1, '1.5e-4'), stage: 'canary_live' },
@@ -77,10 +77,20 @@ describe('管理端策略累计已实现盈亏', () => {
     ];
     const totals = (instances: StrategyInstance[]) => <I18nProvider><StrategyTotals instances={instances} /></I18nProvider>;
     const { rerender } = render(totals(rows));
-    expect(screen.getByText('$0.0000')).toBeTruthy();
+    // 精确和: 0.00005 + 0.00015 - 0.00025 = -0.00005 -> 渲染边界四位小数半值远离零舍入为 −$0.0001
+    expect(screen.getByText('−$0.0001')).toBeTruthy();
     rerender(totals([...rows].reverse()));
-    expect(screen.getByText('$0.0000')).toBeTruthy();
+    expect(screen.getByText('−$0.0001')).toBeTruthy();
+    // 精确和: 0.00005 + 0.00015 = +0.00020 -> +$0.0002（消除旧版逐行先舍入成 0.0001 + 0.0002 = 0.0003 的虚增偏差）
     rerender(totals(rows.slice(0, 2)));
-    expect(screen.getByText('+$0.0003')).toBeTruthy();
+    expect(screen.getByText('+$0.0002')).toBeTruthy();
+
+    // 10 套策略每套 +0.00004（逐行舍入均为 0.0000），全精度求和应精确汇聚为 +$0.0004
+    const subPipRows = Array.from({ length: 10 }, (_, idx) => ({
+      ...instance(idx % 6, '0.00004'),
+      instance_id: `sub-pip-${idx}`,
+    }));
+    rerender(totals(subPipRows));
+    expect(screen.getByText('+$0.0004')).toBeTruthy();
   });
 });

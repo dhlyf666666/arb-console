@@ -8,5 +8,12 @@
   "exports": {
     ".": "./src/index.ts",
     "./apple-hig.css": "./src/styles/apple-hig.css"
+  },
+  "scripts": {
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "zustand": "^5.0.3"
   }
 }

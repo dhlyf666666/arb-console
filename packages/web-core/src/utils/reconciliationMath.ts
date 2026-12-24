@@ -1,10 +1,12 @@
 /**
- * 共享纯量化对账与风险推导引擎（无任何管控写接口、无账户 ID 敏感依赖）：
- * 1. 基于 `BigInt` 18 位定点精度的双腿净基础币敞口计算（支持科学计数法，完全避免 IEEE-754 浮点误差）。
- * 2. 强平安全边际百分比推导。
- * 3. 在途双腿对冲组合与交易所实时持仓/现货余额的逐账户扣减交叉核验（消除同币种多策略重复计入同一笔现货余额的假阳性）。
- * 4. 30 天滚动主网永续现金账本净损益汇总。
- * 5. 策略运行态/暂停态/亏损保护停机态/同池冲突态统一状态机推导。
+ * 共享纯量化对账与风险推导引擎（无任何管控写接口、无账户密钥依赖）：
+ * 1. 基于 `BigInt` 18 位定点精度的双腿净基础币敞口计算（支持科学计数法，彻底消除 IEEE-754 浮点误差）。
+ * 2. 强平安全边际百分比推导（保留击穿后的负边际以置顶告警）。
+ * 3. 在途双腿对冲组合与交易所聚合永续实仓池 + 现货余额池的 `BigInt` 定点扣减交叉核验：
+ *    按 `(account_id, exchange, symbol, direction)` 聚合交易所永续实仓总量并精细扣减，
+ *    使同币对分多笔开仓 100% 精确闭合核销，彻底消除“一对一整笔互斥消费”导致的 50% 数量偏差与假残腿误报。
+ * 4. 对冲组与底层合约实仓去重后的真实活跃持仓计数（防止详情页重复累加为 2~3 倍）。
+ * 5. 30 天滚动主网永续现金账本净损益汇总与策略运行态统一状态机推导。
  */
 
 import type {
@@ -26,6 +28,7 @@ import {
 } from './format';
 
 const QUANTITY_SCALE = 18;
+const USD_STABLE_QUOTES = new Set(['USDT', 'USDC', 'FDUSD']);
 
 /**
  * 规范化币对符号以便跨所匹配（忽略斜杠、连字符、下划线与大小写）。
@@ -34,6 +37,33 @@ export function normPairKey(symbol: unknown): string {
   return String(symbol || '')
     .toUpperCase()
     .replace(/[-_/]/g, '');
+}
+
+/**
+ * 若币对属于美元稳定币线性计价（`USDT / USDC / FDUSD`），提取标准化基础币种代号；
+ * 非美元稳定币计价（如 `ETH/BTC`、`BTC/USD` 币本位合约等）返回 `null`，防止跨计价维度误核销。
+ */
+function extractUsdStableBaseAsset(symbol: unknown): string | null {
+  const raw = String(symbol || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[-_](SWAP|PERP)$/i, '');
+  if (!raw) return null;
+
+  if (raw.includes('/') || raw.includes('-') || raw.includes('_')) {
+    const parts = raw.split(/[-_/]/).filter(Boolean);
+    if (parts.length >= 2 && USD_STABLE_QUOTES.has(parts[1])) {
+      return parts[0] || null;
+    }
+    return null;
+  }
+
+  for (const quote of ['FDUSD', 'USDT', 'USDC'] as const) {
+    if (raw.endsWith(quote) && raw.length > quote.length) {
+      return raw.slice(0, raw.length - quote.length);
+    }
+  }
+  return null;
 }
 
 /**
@@ -91,6 +121,8 @@ export interface ReconciledLeg {
   expectedQty: string;
   actual: DeskPublicPosition | null;
   actualQty: string | null;
+  /** 标记 `actualQty` 是否为尚未按 `ctVal` 折算为基础币的合约张数（如原始 OKX 张数快照）；为 `true` 时禁止直接与基础币腿相减。 */
+  isContractUnits?: boolean;
   notionalUsd: number | null;
   marginUsd: number | null;
   check: ['positive' | 'warning' | 'negative' | 'cyan', string];
@@ -108,11 +140,33 @@ interface ScopedSpotBalancePool {
   exchangesWithScopedAccounts: Set<string>;
 }
 
+interface PerpPoolBucket {
+  accountId: string;
+  exLower: string;
+  pairNorm: string;
+  usdStableBase: string | null;
+  direction: string;
+  totalQtyScaled: bigint;
+  remainingQtyScaled: bigint;
+  totalNotionalScaled: bigint | null;
+  remainingNotionalScaled: bigint | null;
+  totalMarginScaled: bigint | null;
+  remainingMarginScaled: bigint | null;
+  consumedOnce: boolean;
+  representative: DeskPublicPosition;
+}
+
+interface AggregatedPerpPool {
+  buckets: PerpPoolBucket[];
+  exchangesWithScopedAccounts: Set<string>;
+}
+
 /**
  * 构建支持 `account_id` 子账户隔离与交易所汇总双层隔离的可扣减现货可用余额池（18 位定点 `BigInt`）。
- * 当某交易所存在带 `account_id` 的子账户余额记录时，严格按子账户扣减，禁止跨子账户混算。
  */
-function buildSpotBalancePool(wallets: readonly ExchangeWalletView[] | undefined): ScopedSpotBalancePool {
+function buildSpotBalancePool(
+  wallets: readonly ExchangeWalletView[] | undefined
+): ScopedSpotBalancePool {
   const scopedByAccount = new Map<string, bigint>();
   const venueAggregated = new Map<string, bigint>();
   const exchangesWithScopedAccounts = new Set<string>();
@@ -140,6 +194,70 @@ function buildSpotBalancePool(wallets: readonly ExchangeWalletView[] | undefined
 }
 
 /**
+ * 按 `(account_id, exchange, normPairKey(symbol), direction)` 聚合交易所永续实仓池（18 位定点 `BigInt`）。
+ * 支持同一币对多笔对冲持仓从同一交易所净持仓池逐笔精确扣减核销，守恒分摊名义价值与占用保证金。
+ */
+function buildAggregatedPerpPool(
+  positions: readonly DeskPublicPosition[] | undefined
+): AggregatedPerpPool {
+  const bucketMap = new Map<string, PerpPoolBucket>();
+  const exchangesWithScopedAccounts = new Set<string>();
+
+  for (const lp of positions ?? []) {
+    const exLower = String(lp.exchange || '').toLowerCase();
+    const pairNorm = normPairKey(lp.symbol);
+    const direction = String(lp.direction || '').toUpperCase();
+    const accountId = String(lp.account_id || '').trim();
+    const qtyScaled = decimalToScaledBigInt(lp.quantity, QUANTITY_SCALE);
+    if (qtyScaled === null || qtyScaled <= 0n) continue;
+
+    if (accountId) {
+      exchangesWithScopedAccounts.add(exLower);
+    }
+
+    const notionalScaled = decimalToScaledBigInt(lp.notional_usd, QUANTITY_SCALE);
+    const marginScaled = decimalToScaledBigInt(lp.margin_used_usd, QUANTITY_SCALE);
+    const key = `${accountId}|${exLower}|${pairNorm}|${direction}`;
+
+    const existing = bucketMap.get(key);
+    if (!existing) {
+      bucketMap.set(key, {
+        accountId,
+        exLower,
+        pairNorm,
+        usdStableBase: extractUsdStableBaseAsset(lp.symbol),
+        direction,
+        totalQtyScaled: qtyScaled,
+        remainingQtyScaled: qtyScaled,
+        totalNotionalScaled: notionalScaled,
+        remainingNotionalScaled: notionalScaled,
+        totalMarginScaled: marginScaled,
+        remainingMarginScaled: marginScaled,
+        consumedOnce: false,
+        representative: lp,
+      });
+    } else {
+      existing.totalQtyScaled += qtyScaled;
+      existing.remainingQtyScaled += qtyScaled;
+      if (notionalScaled !== null) {
+        existing.totalNotionalScaled = (existing.totalNotionalScaled ?? 0n) + notionalScaled;
+        existing.remainingNotionalScaled =
+          (existing.remainingNotionalScaled ?? 0n) + notionalScaled;
+      }
+      if (marginScaled !== null) {
+        existing.totalMarginScaled = (existing.totalMarginScaled ?? 0n) + marginScaled;
+        existing.remainingMarginScaled = (existing.remainingMarginScaled ?? 0n) + marginScaled;
+      }
+    }
+  }
+
+  return {
+    buckets: [...bucketMap.values()],
+    exchangesWithScopedAccounts,
+  };
+}
+
+/**
  * 解析对冲持仓单腿对应的目标账户 ID（优先读取多/空腿显式账户，其次读取组合级账户）。
  */
 function resolveLegAccountId(pos: HedgedPosition, role: 'LONG' | 'SHORT'): string {
@@ -148,7 +266,7 @@ function resolveLegAccountId(pos: HedgedPosition, role: 'LONG' | 'SHORT'): strin
 }
 
 /**
- * 核验现货腿可用库存与预期持仓量的一致性（最大允许 0.5% 基础币买单扣费损耗，严禁容忍 3% 裸敞口）。
+ * 核验现货腿可用库存与预期持仓量的一致性（最大允许 0.5% 基础币买单扣费损耗）。
  */
 function reconcileSpotLeg(params: {
   pos: HedgedPosition;
@@ -168,7 +286,6 @@ function reconcileSpotLeg(params: {
   const spotKey = useScoped ? `${legAccountId}:${exLower}:${baseAsset}` : `${exLower}:${baseAsset}`;
 
   const availableScaled = targetMap.get(spotKey) ?? 0n;
-  // 仅允许最高 50 bps (0.5%) 的现货买单基础币手续费损耗；任何 >= 0.5% 缺口立即标黄预警
   const minRequired = (expectedScaled * 995n) / 1000n;
   const ok = expectedScaled > 0n && availableScaled >= minRequired;
   const consumedScaled = availableScaled >= expectedScaled ? expectedScaled : availableScaled;
@@ -201,8 +318,139 @@ function reconcileSpotLeg(params: {
 }
 
 /**
- * 核验单条多头或空头腿与外部同步账本/现货池的一致性，并扣减已匹配的实仓或现货份额。
- * 严守单边名义价值（`pos.notional_usd` 本身即为单腿名义金额，绝不除以 2）与 <= 0.5% 严苛数量容差。
+ * 判定某个 OKX 永续实仓桶的上报 `quantity` 是否为张数（而非基础币数量），并换算单笔对冲腿应核销的目标桶单位数量。
+ */
+function resolveBucketTargetConsumption(
+  bucket: PerpPoolBucket,
+  expectedBaseScaled: bigint,
+  referenceLegNotional: number | null
+): { targetInBucketUnits: bigint; isOkxContractUnits: boolean } {
+  if (bucket.exLower === 'okx' && bucket.totalNotionalScaled !== null && bucket.totalNotionalScaled > 0n) {
+    const markPrice = parseStrictFiniteNumber(bucket.representative.mark_price);
+    const totalQtyNum = Number(scaledBigIntToDecimal(bucket.totalQtyScaled, QUANTITY_SCALE));
+    const totalNotionalNum = Number(
+      scaledBigIntToDecimal(bucket.totalNotionalScaled, QUANTITY_SCALE)
+    );
+    const baseNotionalMismatch =
+      markPrice !== null &&
+      markPrice > 0 &&
+      totalNotionalNum > 0 &&
+      Math.abs(totalQtyNum * markPrice - totalNotionalNum) / totalNotionalNum > 0.02;
+
+    if (baseNotionalMismatch && referenceLegNotional !== null && referenceLegNotional > 0) {
+      const refNotionalScaled = decimalToScaledBigInt(referenceLegNotional, QUANTITY_SCALE);
+      if (refNotionalScaled !== null && refNotionalScaled > 0n) {
+        const expectedContractsScaled =
+          (bucket.totalQtyScaled * refNotionalScaled) / bucket.totalNotionalScaled;
+        return {
+          targetInBucketUnits: expectedContractsScaled,
+          isOkxContractUnits: true,
+        };
+      }
+    }
+  }
+  return { targetInBucketUnits: expectedBaseScaled, isOkxContractUnits: false };
+}
+
+/**
+ * 从聚合永续实仓池中定位匹配账户/方向的可扣减实仓桶列表：
+ * 1. 优先精确匹配 `pairNorm`；
+ * 2. 若精确 `pairNorm` 未命中，但目标腿与实仓桶同属美元稳定币计价（`USDT / USDC / FDUSD`）
+ *    且 `(account_id, exchange, baseAsset, direction)` 完全一致（如 Hyperliquid 账本归一化为 `BTC/USDT` 而对冲组顶层 `symbol` 为 `BTC/USDC`），
+ *    执行跨稳定币回退核销，彻底消除跨稳定币对冲假孤腿告警与活跃持仓重复计数。
+ */
+function findMatchingPerpBuckets(
+  perpPool: AggregatedPerpPool,
+  exLower: string,
+  rawSymbol: string,
+  pairNorm: string,
+  role: 'LONG' | 'SHORT',
+  legAccountId: string
+): PerpPoolBucket[] {
+  const enforceScoped =
+    Boolean(legAccountId) && perpPool.exchangesWithScopedAccounts.has(exLower);
+  const matchesScopeAndSide = (b: PerpPoolBucket): boolean => {
+    if (b.remainingQtyScaled <= 0n) return false;
+    if (b.exLower !== exLower || b.direction !== role) return false;
+    if (enforceScoped) {
+      return b.accountId === legAccountId;
+    }
+    if (legAccountId && b.accountId && b.accountId !== legAccountId) {
+      return false;
+    }
+    return true;
+  };
+
+  const exactMatches = perpPool.buckets.filter(
+    (b) => matchesScopeAndSide(b) && b.pairNorm === pairNorm
+  );
+  if (exactMatches.length > 0) {
+    return exactMatches;
+  }
+
+  const targetStableBase = extractUsdStableBaseAsset(rawSymbol);
+  if (!targetStableBase) {
+    return [];
+  }
+  return perpPool.buckets.filter(
+    (b) => matchesScopeAndSide(b) && b.usdStableBase === targetStableBase
+  );
+}
+
+/**
+ * 从聚合实仓桶中按定点 `BigInt` 精细扣减本腿份额，并按比例守恒核销名义价值与占用保证金。
+ */
+function consumeFromPerpBucket(
+  bucket: PerpPoolBucket,
+  wantedScaled: bigint,
+  dustTolerancePerMille: bigint
+): {
+  consumedQtyScaled: bigint;
+  consumedNotionalScaled: bigint | null;
+  consumedMarginScaled: bigint | null;
+} {
+  const avail = bucket.remainingQtyScaled;
+  if (avail <= 0n || wantedScaled <= 0n) {
+    return { consumedQtyScaled: 0n, consumedNotionalScaled: null, consumedMarginScaled: null };
+  }
+
+  let take = avail >= wantedScaled ? wantedScaled : avail;
+  const leftover = avail - take;
+  // 若扣减后仅剩 <= 步长精度尾差（0.5% / OKX 1%），一次性吸纳尾差避免产生幽灵微尘残腿
+  if (leftover > 0n && leftover * 1000n <= wantedScaled * dustTolerancePerMille) {
+    take = avail;
+  }
+
+  let consumedNotionalScaled: bigint | null = null;
+  if (bucket.remainingNotionalScaled !== null) {
+    consumedNotionalScaled =
+      take === avail
+        ? bucket.remainingNotionalScaled
+        : (bucket.remainingNotionalScaled * take) / avail;
+    bucket.remainingNotionalScaled -= consumedNotionalScaled;
+  }
+
+  let consumedMarginScaled: bigint | null = null;
+  if (bucket.remainingMarginScaled !== null) {
+    consumedMarginScaled =
+      take === avail
+        ? bucket.remainingMarginScaled
+        : (bucket.remainingMarginScaled * take) / avail;
+    bucket.remainingMarginScaled -= consumedMarginScaled;
+  }
+
+  bucket.remainingQtyScaled -= take;
+  bucket.consumedOnce = true;
+
+  return {
+    consumedQtyScaled: take,
+    consumedNotionalScaled,
+    consumedMarginScaled,
+  };
+}
+
+/**
+ * 核验单条多头或空头腿与外部同步永续实仓池/现货池的一致性，并精确扣减对应份额。
  */
 function reconcileSingleLeg(params: {
   pos: HedgedPosition;
@@ -210,12 +458,11 @@ function reconcileSingleLeg(params: {
   exchange: string;
   instrument: 'spot' | 'perp';
   ledgerSynced: boolean;
-  perpPool: DeskPublicPosition[];
-  usedPerpIndices: Set<number>;
+  perpPool: AggregatedPerpPool;
   spotPool: ScopedSpotBalancePool;
   tr: (zh: string, en: string) => string;
 }): ReconciledLeg {
-  const { pos, role, exchange, instrument, ledgerSynced, perpPool, usedPerpIndices, spotPool, tr } = params;
+  const { pos, role, exchange, instrument, ledgerSynced, perpPool, spotPool, tr } = params;
   const exLower = String(exchange || '').toLowerCase();
   const pairNorm = normPairKey(pos.symbol);
   const expectedScaled = decimalToScaledBigInt(pos.base_qty, QUANTITY_SCALE) ?? 0n;
@@ -249,17 +496,15 @@ function reconcileSingleLeg(params: {
   }
 
   const legAccountId = resolveLegAccountId(pos, role);
-  const foundIdx = perpPool.findIndex((lp, idx) => {
-    if (usedPerpIndices.has(idx)) return false;
-    if (String(lp.exchange || '').toLowerCase() !== exLower) return false;
-    if (normPairKey(lp.symbol) !== pairNorm) return false;
-    if (String(lp.direction || '').toUpperCase() !== role) return false;
-    const lpAcc = String(lp.account_id || '').trim();
-    if (legAccountId && lpAcc && lpAcc !== legAccountId) return false;
-    return true;
-  });
-
-  if (foundIdx < 0) {
+  const candidates = findMatchingPerpBuckets(
+    perpPool,
+    exLower,
+    pos.symbol,
+    pairNorm,
+    role,
+    legAccountId
+  );
+  if (candidates.length === 0) {
     return {
       role,
       exchange: exLower,
@@ -274,47 +519,93 @@ function reconcileSingleLeg(params: {
     };
   }
 
-  usedPerpIndices.add(foundIdx);
-  const matched = perpPool[foundIdx];
-  const matchedScaled = decimalToScaledBigInt(matched.quantity, QUANTITY_SCALE) ?? 0n;
-  const qtyDiffAbs =
-    matchedScaled >= expectedScaled ? matchedScaled - expectedScaled : expectedScaled - matchedScaled;
-  // 严格限制在 50 bps (0.5%) 步长精度容差以内，严禁将 3% 或 50% 残腿放行标绿
-  const qtyMatchesBase = expectedScaled > 0n && qtyDiffAbs * 1000n <= expectedScaled * 5n;
-
-  const matchedNotional = parseStrictFiniteNumber(matched.notional_usd);
-  const markPrice = parseStrictFiniteNumber(matched.mark_price);
+  const primary = candidates[0];
+  const markPrice = parseStrictFiniteNumber(primary.representative.mark_price);
   const expectedQtyNum = Number(scaledBigIntToDecimal(expectedScaled, QUANTITY_SCALE));
   const referenceLegNotional =
     markPrice !== null && markPrice > 0 && expectedQtyNum > 0
       ? expectedQtyNum * markPrice
       : singleLegNotional;
-  // 针对 OKX 张数上报场景：按单边名义价值（绝不除以 2）做 <= 1% 对齐核验
+
+  const { targetInBucketUnits, isOkxContractUnits } = resolveBucketTargetConsumption(
+    primary,
+    expectedScaled,
+    referenceLegNotional
+  );
+  const dustPermille = isOkxContractUnits ? 10n : 5n;
+
+  let remainingNeeded = targetInBucketUnits;
+  let totalConsumedQty = 0n;
+  let totalConsumedNotional: bigint | null = null;
+  let totalConsumedMargin: bigint | null = null;
+
+  for (const bucket of candidates) {
+    if (remainingNeeded <= 0n) break;
+    const piece = consumeFromPerpBucket(bucket, remainingNeeded, dustPermille);
+    totalConsumedQty += piece.consumedQtyScaled;
+    if (piece.consumedQtyScaled >= remainingNeeded) {
+      remainingNeeded = 0n;
+    } else {
+      remainingNeeded -= piece.consumedQtyScaled;
+    }
+    if (piece.consumedNotionalScaled !== null) {
+      totalConsumedNotional = (totalConsumedNotional ?? 0n) + piece.consumedNotionalScaled;
+    }
+    if (piece.consumedMarginScaled !== null) {
+      totalConsumedMargin = (totalConsumedMargin ?? 0n) + piece.consumedMarginScaled;
+    }
+  }
+
+  const consumedQtyStr = scaledBigIntToDecimal(totalConsumedQty, QUANTITY_SCALE);
+  const matchedNotional =
+    totalConsumedNotional !== null
+      ? Number(scaledBigIntToDecimal(totalConsumedNotional, QUANTITY_SCALE))
+      : null;
+  const matchedMargin =
+    totalConsumedMargin !== null
+      ? Number(scaledBigIntToDecimal(totalConsumedMargin, QUANTITY_SCALE))
+      : null;
+
+  const qtyDiffAbs =
+    totalConsumedQty >= expectedScaled
+      ? totalConsumedQty - expectedScaled
+      : expectedScaled - totalConsumedQty;
+  const qtyMatchesBase =
+    !isOkxContractUnits && expectedScaled > 0n && qtyDiffAbs * 1000n <= expectedScaled * 5n;
+
   const okxCtValMatches =
     exLower === 'okx' &&
-    matchedScaled > 0n &&
+    totalConsumedQty > 0n &&
     referenceLegNotional !== null &&
     referenceLegNotional > 0 &&
     matchedNotional !== null &&
     Math.abs(matchedNotional - referenceLegNotional) / referenceLegNotional <= 0.01;
 
   const qtyOk = qtyMatchesBase || okxCtValMatches;
+  const syntheticActual: DeskPublicPosition = {
+    ...primary.representative,
+    quantity: consumedQtyStr,
+    ...(matchedNotional !== null ? { notional_usd: matchedNotional } : {}),
+    ...(matchedMargin !== null ? { margin_used_usd: matchedMargin } : {}),
+  };
+
   return {
     role,
     exchange: exLower,
     symbol: pos.symbol,
     instrument: 'perp',
     expectedQty: trimQuantityZeros(pos.base_qty),
-    actual: matched,
-    actualQty: trimQuantityZeros(matched.quantity),
+    actual: syntheticActual,
+    actualQty: trimQuantityZeros(consumedQtyStr),
+    isContractUnits: isOkxContractUnits,
     notionalUsd: matchedNotional,
-    marginUsd: parseStrictFiniteNumber(matched.margin_used_usd),
+    marginUsd: matchedMargin,
     check: qtyOk ? ['positive', tr('实仓吻合', 'Verified')] : ['warning', tr('数量偏差', 'Qty drift')],
   };
 }
 
 /**
- * 将引擎内部在途双腿对冲持仓与交易所同步实仓及钱包现货池做逐笔扣减交叉对账。
+ * 将引擎内部在途双腿对冲持仓与交易所同步聚合永续实仓池及钱包现货池做逐笔扣减交叉对账。
  */
 export function reconcileLivePositions(
   positions: readonly HedgedPosition[] | undefined,
@@ -328,8 +619,7 @@ export function reconcileLivePositions(
 } {
   const tr = (zh: string, en: string) => (isEn ? en : zh);
   const ledgerSynced = Number(exchangeLedger?.last_synced_at_ms || 0) > 0;
-  const perpPool = [...(exchangeLedger?.positions ?? [])];
-  const usedPerpIndices = new Set<number>();
+  const perpPool = buildAggregatedPerpPool(exchangeLedger?.positions);
   const spotPool = buildSpotBalancePool(wallets);
 
   const openHedges = (positions ?? []).filter((p) => p.status === 'open');
@@ -337,7 +627,8 @@ export function reconcileLivePositions(
 
   for (const pos of openHedges) {
     const longInst: 'spot' | 'perp' =
-      pos.long_instrument || (pos.short_exchange && pos.short_exchange !== pos.exchange ? 'perp' : 'spot');
+      pos.long_instrument ||
+      (pos.short_exchange && pos.short_exchange !== pos.exchange ? 'perp' : 'spot');
     const shortEx = pos.short_exchange || pos.exchange;
 
     const legA = reconcileSingleLeg({
@@ -347,7 +638,6 @@ export function reconcileLivePositions(
       instrument: longInst,
       ledgerSynced,
       perpPool,
-      usedPerpIndices,
       spotPool,
       tr,
     });
@@ -358,7 +648,6 @@ export function reconcileLivePositions(
       instrument: 'perp',
       ledgerSynced,
       perpPool,
-      usedPerpIndices,
       spotPool,
       tr,
     });
@@ -375,12 +664,68 @@ export function reconcileLivePositions(
     groups.push({ position: pos, legs: [legA, legB], groupCheck });
   }
 
-  const unmatched = perpPool.filter((_, idx) => !usedPerpIndices.has(idx));
+  const unmatched: DeskPublicPosition[] = [];
+  for (const bucket of perpPool.buckets) {
+    if (bucket.remainingQtyScaled <= 0n) continue;
+    const dustFloor = bucket.consumedOnce
+      ? (bucket.totalQtyScaled * (bucket.exLower === 'okx' ? 10n : 5n)) / 1000n
+      : 0n;
+    if (bucket.remainingQtyScaled <= dustFloor) continue;
+
+    if (!bucket.consumedOnce && bucket.remainingQtyScaled === bucket.totalQtyScaled) {
+      unmatched.push(bucket.representative);
+    } else {
+      unmatched.push({
+        ...bucket.representative,
+        quantity: scaledBigIntToDecimal(bucket.remainingQtyScaled, QUANTITY_SCALE),
+        ...(bucket.remainingNotionalScaled !== null
+          ? {
+              notional_usd: scaledBigIntToDecimal(bucket.remainingNotionalScaled, QUANTITY_SCALE),
+            }
+          : {}),
+        ...(bucket.remainingMarginScaled !== null
+          ? {
+              margin_used_usd: scaledBigIntToDecimal(
+                bucket.remainingMarginScaled,
+                QUANTITY_SCALE
+              ),
+            }
+          : {}),
+      });
+    }
+  }
+
   return { ledgerSynced, groups, unmatched };
 }
 
 /**
- * 汇总一组双腿的总名义价值、占用保证金与净基础币敞口。
+ * 计算单套策略去重后的真实活跃在途持仓数：
+ * 对冲组合（`openHedges`）已覆盖其配对底层永续腿，仅额外累加未被任何对冲组核销的独立单腿永续实仓数，
+ * 彻底根除详情页把 1 组双腿对冲仓与 2 条底层合约腿重复累加显示为 3 笔持仓的缺陷。
+ */
+export function countDeduplicatedOpenPositions(
+  openHedges: readonly HedgedPosition[] | undefined,
+  openPerps: readonly DeskPublicPosition[] | undefined
+): number {
+  const activeHedges = (openHedges ?? []).filter((h) => h.status === 'open');
+  const perpList = openPerps ?? [];
+  if (activeHedges.length === 0) {
+    return perpList.length;
+  }
+  if (perpList.length === 0) {
+    return activeHedges.length;
+  }
+  const { unmatched } = reconcileLivePositions(activeHedges, [], {
+    last_synced_at_ms: 1,
+    positions: [...perpList],
+  });
+  return activeHedges.length + unmatched.length;
+}
+
+/**
+ * 汇总一组双腿的总名义价值、占用保证金与 18 位 `BigInt` 净基础币敞口差：
+ * 基于双腿已核实的基础币 `actualQty` 计算净敞口（覆盖期现套利与后端已按 `ctVal` 归一化为基础币的 OKX 永续组合；
+ * 仅在某腿未同步/孤腿缺失或仍为未折算合约张数时闭合返回 `null`）。
  */
 export function hedgeTotals(legs: readonly [ReconciledLeg, ReconciledLeg]): {
   gross: string;
@@ -397,13 +742,13 @@ export function hedgeTotals(legs: readonly [ReconciledLeg, ReconciledLeg]): {
   const hasNotional = n0 !== null || n1 !== null;
   const hasMargin = m0 !== null || m1 !== null;
 
-  const q0 = legs[0].actualQty ?? legs[0].expectedQty;
-  const q1 = legs[1].actualQty ?? legs[1].expectedQty;
+  const q0 = legs[0].actualQty;
+  const q1 = legs[1].actualQty;
   const bothBaseComparable =
-    legs[0].actual !== null &&
-    legs[1].actual !== null &&
-    legs[0].exchange !== 'okx' &&
-    legs[1].exchange !== 'okx';
+    q0 !== null &&
+    q1 !== null &&
+    !legs[0].isContractUnits &&
+    !legs[1].isContractUnits;
 
   return {
     gross: hasNotional ? `$${fmtNum(grossVal, 2)}` : '—',
@@ -527,8 +872,13 @@ export function resolveStrategyStatusPresentation(
 
   if (item.loss_guard_tripped || code === 'loss_guard_tripped') {
     return {
-      code: 'loss_tripped', tone: 'neg', label: tr('亏损保护已停机', 'Loss Guard Tripped'),
-      reason: reason || item.loss_guard_reason || tr('触达策略最大亏损红线，已自动停机保护', 'Max loss cap breached'),
+      code: 'loss_tripped',
+      tone: 'neg',
+      label: tr('亏损保护已停机', 'Loss Guard Tripped'),
+      reason:
+        reason ||
+        item.loss_guard_reason ||
+        tr('触达策略最大亏损红线，已自动停机保护', 'Max loss cap breached'),
       resolution:
         resolution ||
         tr(
@@ -540,7 +890,9 @@ export function resolveStrategyStatusPresentation(
   }
   if (!item.enabled || code === 'manually_stopped') {
     return {
-      code: 'paused', tone: 'muted', label: tr('已停用', 'Stopped'),
+      code: 'paused',
+      tone: 'muted',
+      label: tr('已停用', 'Stopped'),
       reason: reason || tr('策略处于停用状态，不会发送新订单', 'Strategy is disabled'),
       resolution:
         resolution ||
@@ -553,7 +905,9 @@ export function resolveStrategyStatusPresentation(
   }
   if (code === 'risk_suspended' || (!code && hasRestriction)) {
     return {
-      code: 'risk_suspended', tone: 'neg', label: tr('风控挂起', 'Risk Suspended'),
+      code: 'risk_suspended',
+      tone: 'neg',
+      label: tr('风控挂起', 'Risk Suspended'),
       reason: reason || globalRestrictions || tr('已暂停开仓', 'New entries suspended'),
       resolution:
         resolution ||
@@ -566,7 +920,9 @@ export function resolveStrategyStatusPresentation(
   }
   if (item.node_online === false) {
     return {
-      code: 'node_offline', tone: 'warn', label: tr('节点离线待接管', 'Worker Offline'),
+      code: 'node_offline',
+      tone: 'warn',
+      label: tr('节点离线待接管', 'Worker Offline'),
       reason: reason || tr('执行节点未在线，等待接管', 'Waiting for an online worker'),
       resolution:
         resolution ||
@@ -579,7 +935,9 @@ export function resolveStrategyStatusPresentation(
   }
   if (item.pause_new_orders || code === 'paused_new_orders') {
     return {
-      code: 'draining', tone: 'warn', label: tr('暂停新单', 'Close-Only'),
+      code: 'draining',
+      tone: 'warn',
+      label: tr('暂停新单', 'Close-Only'),
       reason: reason || tr('禁止开立新仓，仅监控并收敛既有对冲持仓', 'New entries paused, managing exits only'),
       resolution:
         resolution ||
@@ -592,13 +950,17 @@ export function resolveStrategyStatusPresentation(
   }
   if (item.stage === 'shadow_paper' || item.stage === 'backtest') {
     return {
-      code: 'paper_mode', tone: 'warn', label: tr('影子模拟运行', 'Shadow Paper'),
+      code: 'paper_mode',
+      tone: 'warn',
+      label: tr('影子模拟运行', 'Shadow Paper'),
       globalRestrictions,
     };
   }
   if (code === 'running_guarded') {
     return {
-      code, tone: 'warn', label: tr('运行受限', 'Running (Guarded)'),
+      code,
+      tone: 'warn',
+      label: tr('运行受限', 'Running (Guarded)'),
       reason: reason || tr('运行中，受风控或配额限制', 'Running under risk or quota limits'),
       resolution:
         resolution ||
@@ -611,13 +973,17 @@ export function resolveStrategyStatusPresentation(
   }
   if (code === 'running') {
     return {
-      code: 'running', tone: 'pos', label: tr('实盘运行中', 'Live Running'),
+      code: 'running',
+      tone: 'pos',
+      label: tr('实盘运行中', 'Live Running'),
       resolution: null,
       globalRestrictions,
     };
   }
   return {
-    code: 'unconfirmed', tone: 'muted', label: tr('状态待确认', 'Unconfirmed'),
+    code: 'unconfirmed',
+    tone: 'muted',
+    label: tr('状态待确认', 'Unconfirmed'),
     reason: reason || tr('已启用，等待确认执行状态', 'Enabled, awaiting execution status'),
     resolution: tr('请稍候刷新或检查 Worker 节点心跳状态', 'Refresh shortly or check worker heartbeats'),
     globalRestrictions,

@@ -28,6 +28,7 @@ import {
   liquidationDistance,
   matchesRecord,
   netBaseQuantity,
+  PageTabContext,
   paginateStrategyRows,
   QR_QUIET_ZONE_MODULES,
   reconcileLivePositions,
@@ -63,22 +64,30 @@ import {
   findMenuMatches,
 } from '../src/config/navigation';
 import TreasuryPage from '../src/pages/capital/TreasuryPage';
+import MacroHedgePage from '../src/pages/capital/MacroHedgePage';
 import ClusterShardsPage from '../src/pages/cluster/ClusterShardsPage';
 import FleetNodesPage from '../src/pages/cluster/FleetNodesPage';
 import PlacementPage from '../src/pages/cluster/PlacementPage';
 import AccountsPage from '../src/pages/exchange/AccountsPage';
 import CatalogPage from '../src/pages/exchange/CatalogPage';
+import RulesPage from '../src/pages/exchange/RulesPage';
 import LiveMonitorPage from '../src/pages/monitor/LiveMonitorPage';
 import OpportunitiesPage from '../src/pages/monitor/OpportunitiesPage';
 import OverviewPage from '../src/pages/monitor/OverviewPage';
 import AlertsWebhookPage from '../src/pages/risk/AlertsWebhookPage';
 import DailyRiskLimitsPage from '../src/pages/risk/DailyRiskLimitsPage';
 import GlobalStatusPage from '../src/pages/risk/GlobalStatusPage';
+import RiskCeilingIsolationPage from '../src/pages/risk/RiskCeilingIsolationPage';
 import InstancesPage from '../src/pages/strategy/InstancesPage';
 import BacktestPage from '../src/pages/strategy/BacktestPage';
 import WizardPage from '../src/pages/strategy/WizardPage';
 import ConfigAuditPage from '../src/pages/system/ConfigAuditPage';
 import UsersSessionsPage from '../src/pages/system/UsersSessionsPage';
+import {
+  computeEquityCurveBounds,
+  EQUITY_CURVE_PALETTE,
+  EquityCurveChart,
+} from '../src/components/KlineScreeningPanel';
 import { enqueueCoalescedAdminWsFrame, useAdminTelemetryStore } from '../src/store/telemetryStore';
 import {
   defaultOptimalLeverageForArchetype,
@@ -169,6 +178,12 @@ describe('Admin Console Physical Isolation, Security & Apple HIG Contrast', () =
       'window.confirm(',
       'window.prompt(',
       'latestRawFrame',
+      '/api/admin/system/import-legacy-db',
+      'badge-err',
+      'badge-warn',
+      'badge-ok',
+      'tag-green',
+      'tone-info',
     ]) {
       expect(combinedSource).not.toContain(forbidden);
     }
@@ -1177,8 +1192,25 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
               },
             ],
             sessions: [],
-            versions: [],
-            logs: [],
+            versions: [
+              {
+                version: 1,
+                timestamp_ms: 1700000000000,
+                actor: 'admin',
+                note: 'Initial clean-slate TOML baseline',
+              },
+            ],
+            logs: [
+              {
+                id: 'aud-seed-1',
+                timestamp_ms: 1700000000000,
+                actor: 'admin',
+                category: 'config',
+                action: 'bootstrap',
+                summary: 'Initialized runtime config v1',
+                config_version: 1,
+              },
+            ],
             presets: [
               {
                 template_id: 'tpl-lead-lag-maker-basis-mr',
@@ -1560,12 +1592,12 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     });
   });
 
-  it('enforces WS { op: "subscribe", view } protocol, > 6,000ms WS staleness watchdog, and monotonic HTTP vs WS snapshot guard', async () => {
+  it('enforces WS { op: "subscribe", view } protocol, 10,000ms WS staleness watchdog (no 6s premature disconnect), and monotonic HTTP vs WS snapshot guard', async () => {
     expect(JSON.parse(buildAdminWsSubscribeFrame('adm-overview'))).toEqual({
       op: 'subscribe',
       view: 'adm-overview',
     });
-    expect(WS_FRAME_STALE_TIMEOUT_MS).toBe(6_000);
+    expect(WS_FRAME_STALE_TIMEOUT_MS).toBe(10_000);
 
     // Monotonic snapshot guard: slow HTTP /api/state (ts=1000, config_version=2) must NOT overwrite newer WS state (ts=2000, config_version=3)
     const store = useAdminTelemetryStore.getState();
@@ -1590,7 +1622,7 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     expect(guarded?.stats?.trades_filled).toBe(88);
     expect(guarded?.accounts).toHaveLength(1); // Backfilled missing slice without reverting stats!
 
-    // WS subscribe frame & > 6,000ms staleness watchdog test
+    // WS subscribe frame & 10,000ms staleness watchdog test
     vi.useFakeTimers();
     const createdSockets: Array<{
       url: string;
@@ -1661,9 +1693,16 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     expect(JSON.parse(sock.sent[0])).toEqual({ op: 'subscribe', view: 'adm-overview' });
     expect(container.querySelector('#ws-pill')?.textContent).toBe('已连接');
 
-    // Advance > 6,000ms with zero WS frames -> watchdog marks status 'stale' and closes dead socket!
+    // At 7,500ms (< 10,000ms watchdog), connection MUST remain alive (no 6s premature disconnect storm)
     await act(async () => {
       await vi.advanceTimersByTimeAsync(7_500);
+    });
+    expect(sock.closed).toBe(false);
+    expect(container.querySelector('#ws-pill')?.textContent).toBe('已连接');
+
+    // Advance past 10,000ms with zero WS frames -> watchdog marks status 'stale' and closes dead socket!
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3_000);
     });
     expect(sock.closed).toBe(true);
     expect(container.querySelector('#ws-pill')?.textContent).toBe('数据已过期');
@@ -1968,7 +2007,28 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
         if (url.endsWith('/api/admin/instances')) {
           return jsonResp({ presets: [] });
         }
-        return jsonResp({ ok: true, versions: [], logs: [] });
+        return jsonResp({
+          ok: true,
+          versions: [
+            {
+              version: 2,
+              timestamp_ms: 1700000050000,
+              actor: 'super_admin',
+              note: 'Updated baseline risk & gateways',
+            },
+          ],
+          logs: [
+            {
+              id: 'aud-seed-2',
+              timestamp_ms: 1700000050000,
+              actor: 'super_admin',
+              category: 'config',
+              action: 'update_exchanges',
+              summary: 'Persisted 6-venue gateway config',
+              config_version: 2,
+            },
+          ],
+        });
       })
     );
 
@@ -3077,5 +3137,1128 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it('TreasuryPage: 精确解析后端 CrossChainRebalanceRecommendation (estimated_chain_fee / estimated_net_arrival / eta_secs) 并消除 Paper 模拟划转回执自相矛盾', async () => {
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    let transferResp: Record<string, unknown> = {
+      ok: true,
+      zero_withdraw_key_policy: true,
+      inflight_nav_registered: false,
+      message:
+        'Zero-Withdrawal-Key policy enforced: automated chain withdrawal blocked; manual operator withdrawal required.',
+      recommendation: {
+        asset: 'USDT',
+        recommended_chain: 'Arbitrum One',
+        estimated_chain_fee: '0.80',
+        estimated_net_arrival: '499.20',
+        eta_secs: 180,
+      },
+    };
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        calls.push({ url, body });
+        return Response.json(transferResp);
+      })
+    );
+
+    const toasts: Array<{ msg: string; isError?: boolean }> = [];
+    const { container, rerender, unmount } = render(
+      <I18nProvider>
+        <TreasuryPage
+          state={{ stats: { execution_mode: 'live' }, treasury: {}, accounts: [] }}
+          apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: 'tok' }}
+          onToast={(msg, isError) => toasts.push({ msg, isError })}
+          onRefresh={() => {}}
+          onRequestConfirm={async () => true}
+        />
+      </I18nProvider>
+    );
+
+    // 1. Live mode sends register_inflight_nav_guard: true; when inflight_nav_registered is false, banner warns NOT registered and renders real recommendation fields!
+    fireEvent.click(screen.getByRole('button', { name: '登记人工提币在途单' }));
+    await waitFor(() => {
+      const req = calls.find((c) => c.url.endsWith('/api/admin/treasury/transfer'));
+      expect(req?.body).toMatchObject({
+        from_exchange: 'binance',
+        to_exchange: 'hyperliquid',
+        register_inflight_nav_guard: true,
+      });
+      const banner = container.querySelector('#treasury-transfer-outcome-banner');
+      expect(banner).not.toBeNull();
+      expect(banner?.className).toContain('tone-warn');
+      expect(banner?.textContent).toContain('Arbitrum One');
+      expect(banner?.textContent).toContain('预估链上手续费 0.80 USDT');
+      expect(banner?.textContent).toContain('预计净到账 499.20 USDT');
+      expect(banner?.textContent).toContain('预计 3 分钟（180 秒）到账');
+      expect(banner?.textContent).toContain('本次未登记在途 NAV 保护');
+      expect(banner?.textContent).not.toContain('已登记在途 NAV 保护');
+      expect(toasts.at(-1)?.isError).toBe(true);
+      expect(toasts.at(-1)?.msg).toContain(
+        '零提币策略已返回推荐路由（注意：本次未登记在途 NAV 保护，直接人工提币可能触发回撤或对账熔断）'
+      );
+      expect(toasts.at(-1)?.msg).not.toContain('已登记在途 NAV 保护');
+      expect(toasts.at(-1)?.msg).not.toContain('automated chain withdrawal blocked');
+    });
+
+    // 1b. Uncheck register_inflight_nav_guard -> sends register_inflight_nav_guard: false; even with non-empty backend message, Toast & Banner strictly warn unregistered without contradiction
+    calls.length = 0;
+    toasts.length = 0;
+    transferResp = {
+      ok: true,
+      zero_withdraw_key_policy: true,
+      inflight_nav_registered: false,
+      message:
+        'Zero-Withdrawal-Key policy active: engine holds no withdrawal keys (已登记在途 NAV 保护 must never leak from raw message).',
+      recommendation: {
+        asset: 'USDT',
+        recommended_chain: 'Arbitrum One',
+        estimated_chain_fee: '0.50',
+        estimated_net_arrival: '499.50',
+        eta_secs: 120,
+      },
+    };
+    const navGuardCheckbox = container.querySelector(
+      '#chk-register-inflight-nav-guard'
+    ) as HTMLInputElement;
+    expect(navGuardCheckbox.checked).toBe(true);
+    fireEvent.click(navGuardCheckbox);
+    expect(navGuardCheckbox.checked).toBe(false);
+    fireEvent.click(screen.getByRole('button', { name: '登记人工提币在途单' }));
+    await waitFor(() => {
+      const req = calls.find((c) => c.url.endsWith('/api/admin/treasury/transfer'));
+      expect(req?.body).toMatchObject({
+        from_exchange: 'binance',
+        to_exchange: 'hyperliquid',
+        register_inflight_nav_guard: false,
+      });
+      const banner = container.querySelector('#treasury-transfer-outcome-banner');
+      expect(banner?.className).toContain('tone-warn');
+      expect(banner?.textContent).toContain('本次未登记在途 NAV 保护');
+      expect(banner?.textContent).toContain('直接人工提币可能触发回撤或对账熔断');
+      expect(banner?.textContent).not.toContain('已登记在途 NAV 保护');
+      expect(toasts.at(-1)?.isError).toBe(true);
+      expect(toasts.at(-1)?.msg).toContain(
+        '零提币策略已返回推荐路由（注意：本次未登记在途 NAV 保护，直接人工提币可能触发回撤或对账熔断）'
+      );
+      expect(toasts.at(-1)?.msg).not.toContain('已登记在途 NAV 保护');
+    });
+    // Re-check for case 2
+    fireEvent.click(navGuardCheckbox);
+    expect(navGuardCheckbox.checked).toBe(true);
+
+    // 2. When backend confirms inflight_nav_registered: true with transfer_id and sub-minute eta_secs=45
+    transferResp = {
+      ok: true,
+      zero_withdraw_key_policy: true,
+      inflight_nav_registered: true,
+      transfer_id: 'tx-nav-8899',
+      recommendation: {
+        asset: 'USDT',
+        recommended_chain: 'Arbitrum One',
+        estimated_chain_fee: '0.10',
+        estimated_net_arrival: '499.90',
+        eta_secs: 45,
+      },
+    };
+    fireEvent.click(screen.getByRole('button', { name: '登记人工提币在途单' }));
+    await waitFor(() => {
+      const banner = container.querySelector('#treasury-transfer-outcome-banner');
+      expect(banner?.className).toContain('tone-pos');
+      expect(banner?.textContent).toContain('已登记在途 NAV 保护');
+      expect(banner?.textContent).toContain('tx-nav-8899');
+      expect(banner?.textContent).toContain('预计 45 秒到账');
+    });
+
+    // 3. Paper mode simulated transfer ({ ok: true, transfer: { transfer_id: 'sim-tx-2048', ... } } or zero_withdraw_key_policy: false):
+    // Toast and green banner MUST both say 已完成模拟盘跨所划转 / 在途登记（单号 sim-tx-2048），zero contradiction!
+    toasts.length = 0;
+    transferResp = {
+      ok: true,
+      zero_withdraw_key_policy: false,
+      transfer: {
+        transfer_id: 'sim-tx-2048',
+        asset: 'USDT',
+        amount: '500',
+        net_arrival_amount: '499.50',
+        chain: 'Arbitrum',
+      },
+    };
+    rerender(
+      <I18nProvider>
+        <TreasuryPage
+          state={{ stats: { execution_mode: 'paper' }, treasury: {}, accounts: [] }}
+          apiConfig={{ apiOrigin: 'http://127.0.0.1:8080', token: 'tok' }}
+          onToast={(msg, isError) => toasts.push({ msg, isError })}
+          onRefresh={() => {}}
+          onRequestConfirm={async () => true}
+        />
+      </I18nProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: '登记人工提币在途单' }));
+    await waitFor(() => {
+      const banner = container.querySelector('#treasury-transfer-outcome-banner');
+      expect(banner?.className).toContain('tone-pos');
+      expect(banner?.textContent).toContain('已完成模拟盘跨所划转 / 在途登记（单号 sim-tx-2048）');
+      expect(banner?.textContent).not.toContain('本次未登记在途 NAV 保护');
+      expect(toasts.at(-1)?.isError).toBe(false);
+      expect(toasts.at(-1)?.msg).toContain('已完成模拟盘跨所划转 / 在途登记（单号 sim-tx-2048）');
+    });
+    unmount();
+  });
+
+  it('Fail-Closed Config Pages: 配置接口拉取失败时展示错误横幅并硬锁禁用保存按钮，彻底封死默认值覆写生产配置', async () => {
+    const putCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        if ((init?.method || 'GET') === 'PUT') {
+          putCalls.push(url);
+        }
+        return new Response(JSON.stringify({ ok: false, error: 'Upstream database timeout' }), {
+          status: 500,
+          headers: { 'content-type': 'application/json' },
+        });
+      })
+    );
+
+    const apiCfg = { apiOrigin: 'http://127.0.0.1:8080', token: 'tok' };
+    const { unmount } = render(
+      <I18nProvider>
+        <DailyRiskLimitsPage state={{}} apiConfig={apiCfg} onToast={() => {}} onRefresh={() => {}} />
+        <AlertsWebhookPage state={{}} apiConfig={apiCfg} onToast={() => {}} onRefresh={() => {}} />
+        <RiskCeilingIsolationPage
+          state={{}}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={async () => true}
+          onResetCircuitBreaker={() => {}}
+        />
+      </I18nProvider>
+    );
+
+    await waitFor(() => {
+      expect(screen.getAllByRole('alert').length).toBeGreaterThanOrEqual(3);
+    });
+
+    const riskBtn = screen.getByRole('button', { name: '热更新风控限额' }) as HTMLButtonElement;
+    const alertsBtn = screen.getByRole('button', { name: '保存通道配置' }) as HTMLButtonElement;
+    const ceilingBtn = screen.getByRole('button', { name: '保存硬顶上限' }) as HTMLButtonElement;
+
+    expect(riskBtn.disabled).toBe(true);
+    expect(alertsBtn.disabled).toBe(true);
+    expect(ceilingBtn.disabled).toBe(true);
+
+    fireEvent.click(riskBtn);
+    fireEvent.click(alertsBtn);
+    fireEvent.click(ceilingBtn);
+    fireEvent.submit(riskBtn.closest('form')!);
+    fireEvent.submit(alertsBtn.closest('form')!);
+    fireEvent.submit(ceilingBtn.closest('form')!);
+
+    expect(putCalls).toHaveLength(0);
+    unmount();
+  });
+
+  it('InstancesPage 切 canary_live 强制二次确认、WizardPage 单步原子创建零二次 PUT 竞态、MacroHedgePage 二次确认提交 { hedge_exchange }', async () => {
+    const calls: Array<{ url: string; method: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || 'GET';
+        const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+        calls.push({ url, method, body });
+        if (url.endsWith('/api/admin/treasury/macro-hedge/sync')) {
+          return Response.json({
+            ok: true,
+            hedge_exchange: 'okx',
+            hedged_assets_count: 3,
+            orders_submitted: 2,
+            total_hedged_usd: '4200.50',
+          });
+        }
+        return Response.json({ ok: true, presets: [] });
+      })
+    );
+
+    const apiCfg = { apiOrigin: 'http://127.0.0.1:8080', token: 'tok' };
+    const confirmTitles: string[] = [];
+    const confirmSpy = vi.fn(async (opts: { title: string }) => {
+      confirmTitles.push(opts.title);
+      return true;
+    });
+
+    // 1. InstancesPage inline switch shadow_paper -> canary_live requires confirmation
+    const { unmount: u1 } = render(
+      <I18nProvider>
+        <InstancesPage
+          state={{
+            instances: [
+              {
+                instance_id: 'inst-canary-guard',
+                name: 'Spatial Guard',
+                archetype: 'spatial_taker_taker',
+                stage: 'shadow_paper',
+                enabled: false,
+                allocated_capital_usd: 500,
+                order_notional_usd: 50,
+                min_net_spread_bps: 6,
+                depth_tier: 'l2_top5',
+                symbols: ['ETH/USDT'],
+                account_ids: ['bn-1'],
+                target_account_ids: [],
+                version: 2,
+              },
+            ],
+          }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmSpy}
+          onOpenCreateInstance={() => {}}
+          onOpenEditInstance={() => {}}
+          onOpenStrategyDetail={() => {}}
+        />
+      </I18nProvider>
+    );
+    fireEvent.change(screen.getByRole('combobox', { name: '当前阶段 · Spatial Guard' }), {
+      target: { value: 'canary_live' },
+    });
+    await waitFor(() => {
+      expect(confirmTitles.some((t) => t.includes('canary_live'))).toBe(true);
+      const editCall = calls.find((c) => c.url.endsWith('/api/admin/instances?mode=edit'));
+      expect(editCall?.body).toMatchObject({
+        instance_id: 'inst-canary-guard',
+        stage: 'canary_live',
+      });
+    });
+    u1();
+
+    // 2. WizardPage custom creation with autoEnable = false sends ONE POST with enabled: false and ZERO follow-up PUTs
+    calls.length = 0;
+    const { unmount: u2 } = render(
+      <I18nProvider>
+        <WizardPage
+          state={{ accounts: [testExchangeAccount] }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmSpy}
+          onOpenGuide={() => {}}
+          onNavigateInstances={() => {}}
+        />
+      </I18nProvider>
+    );
+    await waitFor(() => {
+      expect(calls.some((c) => c.url.endsWith('/api/admin/instances'))).toBe(true);
+    });
+    fireEvent.click(screen.getAllByText('一键实例化部署')[0]);
+    await waitFor(() => {
+      const createCalls = calls.filter((c) => c.url.endsWith('/api/admin/instances?mode=create'));
+      const editCalls = calls.filter((c) => c.url.endsWith('/api/admin/instances?mode=edit'));
+      expect(createCalls).toHaveLength(1);
+      expect(createCalls[0].body).toMatchObject({ enabled: false });
+      expect(editCalls).toHaveLength(0);
+    });
+    u2();
+
+    // 3. MacroHedgePage confirmation + { hedge_exchange: 'okx' } + execution outcome banner
+    const { container: mhEl, unmount: u3 } = render(
+      <I18nProvider>
+        <MacroHedgePage
+          state={{ stats: { execution_mode: 'live' }, treasury: { macro_hedge: { hedge_exchange: 'binance' } } }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmSpy}
+        />
+      </I18nProvider>
+    );
+    fireEvent.change(screen.getByLabelText('对冲合约交易所'), { target: { value: 'okx' } });
+    fireEvent.click(screen.getByRole('button', { name: '同步 1x 宏观空单对冲' }));
+    await waitFor(() => {
+      const syncCall = calls.find((c) => c.url.endsWith('/api/admin/treasury/macro-hedge/sync'));
+      expect(syncCall?.body).toEqual({ hedge_exchange: 'okx' });
+      expect(mhEl.querySelector('#macro-hedge-outcome-banner')?.textContent).toContain('OKX');
+      expect(mhEl.querySelector('#macro-hedge-outcome-banner')?.textContent).toContain('$4,200.50');
+    });
+    u3();
+  });
+
+  it('KlineScreeningPanel 70,080+ 点长序列零栈溢出渲染 & 暗/亮色表面对比度全部 >= 4.5:1', () => {
+    // 2 curves × 35,040 points (365 days of 15m bars = 70,080 points, 140,160 values total)
+    const pointsPerCurve = 35_040;
+    const makeCurve = (offset: number) =>
+      Array.from({ length: pointsPerCurve }, (_, i) => ({
+        timestamp_ms: 1_700_000_000_000 + i * 900_000,
+        equity_usd: (100 + offset + Math.sin(i / 50) * 18).toFixed(2),
+        benchmark_usd: (100 + Math.cos(i / 90) * 12).toFixed(2),
+      }));
+
+    const curves = [
+      { strategy_id: 'LONG_365D_A', oos_return_pct: '24.50', equity_curve: makeCurve(15) },
+      { strategy_id: 'LONG_365D_B', oos_return_pct: '19.10', equity_curve: makeCurve(8) },
+    ];
+
+    const bounds = computeEquityCurveBounds(curves);
+    expect(bounds.minV).toBeLessThanOrEqual(80);
+    expect(bounds.maxV).toBeGreaterThan(130);
+
+    const { container, unmount } = render(<EquityCurveChart curves={curves} />);
+    const paths = container.querySelectorAll('svg path');
+    expect(paths).toHaveLength(3); // 1 benchmark + 2 equity curves
+    expect(paths[1].getAttribute('d')?.startsWith('M')).toBe(true);
+    unmount();
+
+    // Verify EQUITY_CURVE_PALETTE uses semantic CSS tokens (zero hardcoded #934d00 / #127632)
+    expect(EQUITY_CURVE_PALETTE).toEqual([
+      'var(--accent-text)',
+      'var(--accent-green)',
+      'var(--accent-amber)',
+      'var(--accent-red)',
+    ]);
+
+    // Verify all 4 resolved semantic tokens achieve >= 4.5:1 WCAG contrast on dark --bg-2 (#2c2c2e) & light --bg-2 (#f1f3f6)
+    const darkBg2: [number, number, number] = [44, 44, 46]; // #2c2c2e
+    const darkTokens: Array<[string, [number, number, number]]> = [
+      ['--accent-text (#3f9eff)', [63, 158, 255]],
+      ['--accent-green (#60e590)', [96, 229, 144]],
+      ['--accent-amber (#ffc66a)', [255, 198, 106]],
+      ['--accent-red (#ff817b)', [255, 129, 123]],
+    ];
+    for (const [, rgb] of darkTokens) {
+      expect(contrastRatio(rgb, darkBg2)).toBeGreaterThanOrEqual(4.5);
+    }
+
+    const lightBg2: [number, number, number] = [241, 243, 246]; // #f1f3f6
+    const lightTokens: Array<[string, [number, number, number]]> = [
+      ['--accent-text (#0062ce)', [0, 98, 206]],
+      ['--accent-green (#127632)', [18, 118, 50]],
+      ['--accent-amber (#934d00)', [147, 77, 0]],
+      ['--accent-red (#ce2016)', [206, 32, 22]],
+    ];
+    for (const [, rgb] of lightTokens) {
+      expect(contrastRatio(rgb, lightBg2)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('5 个补齐 usePageTab() 的后台页面支持 PageTabContext 子标签直达 + StrategyDetailPage 对冲与底层合约腿去重计数', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes('/api/admin/instances/strat-dedup-1/runtime')) {
+          return Response.json({
+            ok: true,
+            instance: {
+              instance_id: 'strat-dedup-1',
+              name: 'Funding Carry Dedup',
+              archetype: 'funding_perp_perp',
+              stage: 'production_live',
+              enabled: true,
+              allocated_capital_usd: 1000,
+              order_notional_usd: 200,
+              min_net_spread_bps: 5,
+              depth_tier: 'l2_top5',
+              symbols: ['ETH/USDT'],
+              account_ids: ['bn-1', 'hl-1'],
+              target_account_ids: [],
+            },
+            detail: {
+              instance_id: 'strat-dedup-1',
+              name: 'Funding Carry Dedup',
+              archetype: 'funding_perp_perp',
+              stage: 'production_live',
+              enabled: true,
+              status_code: 'running',
+            },
+            strategy_ledger: {
+              uses_spot: false,
+              uses_perp: true,
+              open_hedged_positions: [
+                {
+                  id: 'hedge-eth-1',
+                  status: 'open',
+                  symbol: 'ETH/USDT',
+                  exchange: 'binance',
+                  short_exchange: 'hyperliquid',
+                  long_instrument: 'perp',
+                  base_qty: '1.0',
+                  notional_usd: '3000',
+                },
+              ],
+              open_perp_positions: [
+                {
+                  exchange: 'binance',
+                  account_id: 'bn-1',
+                  symbol: 'ETH/USDT',
+                  instrument: 'perp',
+                  direction: 'LONG',
+                  quantity: '1.0',
+                  notional_usd: '3000',
+                },
+                {
+                  exchange: 'hyperliquid',
+                  account_id: 'hl-1',
+                  symbol: 'ETH/USDT',
+                  instrument: 'perp',
+                  direction: 'SHORT',
+                  quantity: '1.0',
+                  notional_usd: '3000',
+                },
+              ],
+              position_history: [],
+              spot_balances: [],
+              order_history: [],
+              trade_history: [],
+              executions: [],
+            },
+          });
+        }
+        return Response.json({ ok: true, users: [], sessions: [], versions: [], logs: [] });
+      })
+    );
+
+    const apiCfg = { apiOrigin: 'http://127.0.0.1:8080', token: 'tok' };
+    const noop = () => {};
+    const autoConfirm = async () => true;
+
+    const tabCases: Array<[string, string, React.ReactElement]> = [
+      [
+        'vault',
+        'HLP 金库',
+        <TreasuryPage
+          key="t1"
+          state={{ treasury: {}, accounts: [] }}
+          apiConfig={apiCfg}
+          onToast={noop}
+          onRefresh={noop}
+          onRequestConfirm={autoConfirm}
+        />,
+      ],
+      [
+        'migrations',
+        '迁移记录 (0)',
+        <PlacementPage key="t2" state={{ fleet: {} }} apiConfig={apiCfg} onToast={noop} onRefresh={noop} />,
+      ],
+      [
+        'sandboxes',
+        '策略沙箱 (0)',
+        <ClusterShardsPage
+          key="t3"
+          state={{ cluster: {} }}
+          apiConfig={apiCfg}
+          onToast={noop}
+          onRefresh={noop}
+          onRequestConfirm={autoConfirm}
+        />,
+      ],
+      [
+        'sessions',
+        '在线会话 (0)',
+        <UsersSessionsPage key="t4" apiConfig={apiCfg} onToast={noop} onRequestConfirm={autoConfirm} />,
+      ],
+      [
+        'audit',
+        '审计日志 (0)',
+        <ConfigAuditPage
+          key="t5"
+          apiConfig={apiCfg}
+          onToast={noop}
+          onRefresh={noop}
+          onRequestConfirm={autoConfirm}
+        />,
+      ],
+    ];
+
+    for (const [tabKey, expectedTabName, element] of tabCases) {
+      const { unmount } = render(
+        <I18nProvider>
+          <PageTabContext.Provider value={{ selected: tabKey, select: vi.fn() }}>
+            {element}
+          </PageTabContext.Provider>
+        </I18nProvider>
+      );
+      expect(screen.getByRole('tab', { name: expectedTabName, selected: true })).toBeTruthy();
+      unmount();
+    }
+
+    // Admin StrategyDetailPage deduplicated open count: 1 hedge + 2 underlying perp legs = 1 (NOT 3!)
+    const { default: StrategyDetailPage } = await import('../src/pages/monitor/StrategyDetailPage');
+    const { unmount: uDetail } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="strat-dedup-1"
+          state={null}
+          apiConfig={apiCfg}
+          onToast={noop}
+          onRefresh={noop}
+          onRequestConfirm={autoConfirm}
+          onBack={noop}
+          onOpenGuide={noop}
+        />
+      </I18nProvider>
+    );
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '当前持仓 (1)', selected: true })).toBeTruthy();
+    });
+    uDetail();
+  });
+
+  it('MacroHedgePage 实盘 403 Forbidden 清晰告警横幅恢复 busy + 6 处管理页高危写操作二次确认与防连点 busy 互斥锁', async () => {
+    const apiCfg = { apiOrigin: 'http://127.0.0.1:8080', token: 'tok' };
+
+    // 1. MacroHedgePage Live 403 Forbidden -> renders #macro-hedge-error-banner (403 Forbidden + backend reason) and recovers busy
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            ok: false,
+            error: 'Live direct macro hedge orders are forbidden outside leased OMS strategy guard',
+          }),
+          { status: 403, headers: { 'content-type': 'application/json' } }
+        )
+      )
+    );
+    const mhToasts: Array<{ msg: string; isError?: boolean }> = [];
+    const { container: mhEl, unmount: uMh } = render(
+      <I18nProvider>
+        <MacroHedgePage
+          state={{ stats: { execution_mode: 'live' }, treasury: { macro_hedge: { hedge_exchange: 'binance' } } }}
+          apiConfig={apiCfg}
+          onToast={(msg, isError) => mhToasts.push({ msg, isError })}
+          onRefresh={() => {}}
+          onRequestConfirm={async () => true}
+        />
+      </I18nProvider>
+    );
+    const mhSyncBtn = screen.getByRole('button', { name: '同步 1x 宏观空单对冲' }) as HTMLButtonElement;
+    fireEvent.click(mhSyncBtn);
+    await waitFor(() => {
+      const errBanner = mhEl.querySelector('#macro-hedge-error-banner');
+      expect(errBanner).not.toBeNull();
+      expect(errBanner?.textContent).toContain('403 Forbidden');
+      expect(errBanner?.textContent).toContain('leased OMS strategy guard');
+      expect(mhSyncBtn.disabled).toBe(false);
+      expect(mhToasts.some((t) => t.isError)).toBe(true);
+    });
+    uMh();
+
+    // 2. GlobalStatusPage: togglePause + LIVE -> PAPER both require onRequestConfirm and lock buttons while in-flight
+    let resolveInFlight!: () => void;
+    const dispatchedCalls: Array<{ url: string; method: string; body: unknown }> = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((resolve) => {
+            const url = String(input);
+            const method = init?.method || 'GET';
+            const body = init?.body ? JSON.parse(String(init.body)) : null;
+            dispatchedCalls.push({ url, method, body });
+            if (url.endsWith('/api/admin/config')) {
+              resolve(
+                Response.json({
+                  ok: true,
+                  version: 1,
+                  toml_raw: '',
+                  config: {
+                    execution_mode: 'live',
+                    feed_mode: 'live',
+                    symbols: ['BTC/USDT'],
+                    exchanges: {},
+                  },
+                })
+              );
+              return;
+            }
+            if (url.includes('/runtime')) {
+              resolve(
+                Response.json({
+                  ok: true,
+                  detail: {
+                    instance_id: 'strat-live-1',
+                    name: 'Live Basis Alpha',
+                    archetype: 'spatial_taker_taker',
+                    stage: 'production_live',
+                    enabled: true,
+                    pause_new_orders: false,
+                    allocated_capital_usd: 500,
+                    order_notional_usd: 100,
+                  },
+                  strategy_ledger: { uses_perp: true, open_perp_positions: [] },
+                })
+              );
+              return;
+            }
+            if (url.endsWith('/api/admin/risk/ceiling')) {
+              resolve(
+                Response.json({
+                  ceiling_max_order_usd: 500,
+                  ceiling_max_exposure_usd: 5000,
+                  ceiling_max_daily_drawdown_usd: 500,
+                  max_rational_spread_bps: 150,
+                  max_stablecoin_depeg_bps: 80,
+                  volatility_breaker_bps_per_sec: 120,
+                  expected_version: 1,
+                })
+              );
+              return;
+            }
+            resolveInFlight = () => resolve(Response.json({ ok: true }));
+          })
+      )
+    );
+
+    let confirmDecision = false;
+    const confirmTitles: string[] = [];
+    const confirmGate = vi.fn(async (opts: { title: string }) => {
+      confirmTitles.push(opts.title);
+      return confirmDecision;
+    });
+
+    const { unmount: uGlobal } = render(
+      <I18nProvider>
+        <GlobalStatusPage
+          state={{ stats: { execution_mode: 'live', engine_paused: false } }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmGate}
+          onTripCircuitBreaker={() => {}}
+          onResetCircuitBreaker={() => {}}
+        />
+      </I18nProvider>
+    );
+    const paperBtn = screen.getByRole('button', { name: 'PAPER 仿真撮合' }) as HTMLButtonElement;
+    const pauseBtn = screen.getByRole('button', { name: /暂停全局新机会发单/ }) as HTMLButtonElement;
+
+    // 取消二次确认时零请求发出
+    fireEvent.click(paperBtn);
+    fireEvent.click(pauseBtn);
+    await waitFor(() => expect(confirmGate).toHaveBeenCalledTimes(2));
+    expect(dispatchedCalls).toHaveLength(0);
+
+    // 确认后在途期间按钮进入 disabled busy 互斥锁，重复连点不重发
+    confirmDecision = true;
+    fireEvent.click(pauseBtn);
+    await waitFor(() => {
+      expect(dispatchedCalls.filter((c) => c.url.endsWith('/api/control/pause'))).toHaveLength(1);
+      expect(pauseBtn.disabled).toBe(true);
+    });
+    fireEvent.click(pauseBtn);
+    expect(dispatchedCalls.filter((c) => c.url.endsWith('/api/control/pause'))).toHaveLength(1);
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(pauseBtn.disabled).toBe(false));
+
+    fireEvent.click(paperBtn);
+    await waitFor(() => {
+      expect(
+        dispatchedCalls.filter((c) => c.url.endsWith('/api/admin/config/exchanges'))
+      ).toHaveLength(1);
+      expect(paperBtn.disabled).toBe(true);
+    });
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(paperBtn.disabled).toBe(false));
+    uGlobal();
+
+    // 3. AccountsPage: MarketFeed.switchFeedMode(simulated) confirm + busy, removeAccount Delete disabled={busy}, syncLedger busy
+    dispatchedCalls.length = 0;
+    confirmDecision = false;
+    const { unmount: uAccounts } = render(
+      <I18nProvider>
+        <AccountsPage
+          state={{
+            stats: { execution_mode: 'live', feed_mode: 'live' },
+            accounts: [testExchangeAccount],
+          }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmGate}
+          onOpenCreateAccount={() => {}}
+          onOpenEditAccount={() => {}}
+        />
+      </I18nProvider>
+    );
+    const simFeedBtn = screen.getByRole('button', { name: '离线仿真沙盒 (Sim)' }) as HTMLButtonElement;
+    fireEvent.click(simFeedBtn);
+    await waitFor(() => expect(confirmTitles.at(-1)).toContain('Simulated'));
+    expect(dispatchedCalls).toHaveLength(0);
+
+    confirmDecision = true;
+    fireEvent.click(simFeedBtn);
+    await waitFor(() => {
+      expect(
+        dispatchedCalls.filter((c) => c.url.endsWith('/api/admin/config/exchanges'))
+      ).toHaveLength(1);
+      expect(simFeedBtn.disabled).toBe(true);
+    });
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(simFeedBtn.disabled).toBe(false));
+
+    const delAccBtn = screen.getByRole('button', { name: '删除' }) as HTMLButtonElement;
+    fireEvent.click(delAccBtn);
+    await waitFor(() => {
+      expect(dispatchedCalls.filter((c) => c.url.includes('/api/admin/accounts/bn-1'))).toHaveLength(1);
+      expect(delAccBtn.disabled).toBe(true);
+    });
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(delAccBtn.disabled).toBe(false));
+
+    const syncLedgerBtn = screen.getByRole('button', { name: '立即同步实仓账本' }) as HTMLButtonElement;
+    fireEvent.click(syncLedgerBtn);
+    fireEvent.click(syncLedgerBtn);
+    await waitFor(() => {
+      expect(
+        dispatchedCalls.filter((c) => c.url.endsWith('/api/admin/exchange-ledger/sync'))
+      ).toHaveLength(1);
+      expect(syncLedgerBtn.disabled).toBe(true);
+    });
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(syncLedgerBtn.disabled).toBe(false));
+    uAccounts();
+
+    // 4. RiskCeilingIsolationPage: toggleIsolateVenue requires onRequestConfirm and locks buttons
+    dispatchedCalls.length = 0;
+    confirmDecision = false;
+    const { unmount: uCeiling } = render(
+      <I18nProvider>
+        <RiskCeilingIsolationPage
+          state={{ stats: { execution_mode: 'live' }, risk: { isolated_venues: [] } }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmGate}
+          onResetCircuitBreaker={() => {}}
+        />
+      </I18nProvider>
+    );
+    const binanceIsoBtn = (await screen.findByRole('button', {
+      name: /BINANCE · 正常联通/,
+    })) as HTMLButtonElement;
+    fireEvent.click(binanceIsoBtn);
+    await waitFor(() => expect(confirmTitles.at(-1)).toContain('BINANCE'));
+    expect(
+      dispatchedCalls.filter((c) => c.url.endsWith('/api/admin/risk/isolate-venue'))
+    ).toHaveLength(0);
+
+    confirmDecision = true;
+    fireEvent.click(binanceIsoBtn);
+    await waitFor(() => {
+      expect(
+        dispatchedCalls.filter((c) => c.url.endsWith('/api/admin/risk/isolate-venue'))
+      ).toHaveLength(1);
+      expect(binanceIsoBtn.disabled).toBe(true);
+    });
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(binanceIsoBtn.disabled).toBe(false));
+    uCeiling();
+
+    // 5. StrategyDetailPage: handleToggleEnabled & handleTogglePauseNewOrders require onRequestConfirm on production_live
+    const { default: StrategyDetailPage } = await import('../src/pages/monitor/StrategyDetailPage');
+    dispatchedCalls.length = 0;
+    confirmDecision = false;
+    const { unmount: uDetailGuard } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="strat-live-1"
+          state={{ stats: { execution_mode: 'live' } }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmGate}
+          onBack={() => {}}
+          onOpenGuide={() => {}}
+        />
+      </I18nProvider>
+    );
+    const stopOnlyBtn = (await screen.findByRole('button', { name: '仅停用策略' })) as HTMLButtonElement;
+    const pauseOrdersBtn = screen.getByRole('button', {
+      name: '暂停开新单 (仅平仓)',
+    }) as HTMLButtonElement;
+
+    fireEvent.click(stopOnlyBtn);
+    fireEvent.click(pauseOrdersBtn);
+    await waitFor(() => {
+      expect(confirmTitles.some((t) => t.includes('停用实盘策略'))).toBe(true);
+      expect(confirmTitles.some((t) => t.includes('暂停 Live Basis Alpha 开立新单'))).toBe(true);
+    });
+    expect(dispatchedCalls.filter((c) => c.url.endsWith('/toggle'))).toHaveLength(0);
+    expect(dispatchedCalls.filter((c) => c.url.endsWith('/pause-new-orders'))).toHaveLength(0);
+
+    confirmDecision = true;
+    fireEvent.click(pauseOrdersBtn);
+    await waitFor(() => {
+      expect(dispatchedCalls.filter((c) => c.url.endsWith('/pause-new-orders'))).toHaveLength(1);
+      expect(pauseOrdersBtn.disabled).toBe(true);
+    });
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(pauseOrdersBtn.disabled).toBe(false));
+    uDetailGuard();
+
+    // 6. RulesPage: handleDelete locks row buttons with busyRuleKey while DELETE is in-flight
+    dispatchedCalls.length = 0;
+    const { unmount: uRules } = render(
+      <I18nProvider>
+        <RulesPage
+          state={{
+            rules: [
+              {
+                symbol: 'BTC/USDT',
+                enabled: true,
+                category_tag: 'major',
+                blocked_directions: [],
+                spot_account_ids: ['bn-1'],
+                perp_account_ids: ['bn-1'],
+              },
+            ],
+          }}
+          apiConfig={apiCfg}
+          onToast={() => {}}
+          onRefresh={() => {}}
+          onRequestConfirm={confirmGate}
+          onOpenCreateRule={() => {}}
+          onOpenEditRule={() => {}}
+        />
+      </I18nProvider>
+    );
+    const delRuleBtn = screen.getByRole('button', { name: '删除' }) as HTMLButtonElement;
+    fireEvent.click(delRuleBtn);
+    await waitFor(() => {
+      expect(dispatchedCalls.filter((c) => c.url.includes('/api/admin/rules'))).toHaveLength(1);
+      expect(delRuleBtn.disabled).toBe(true);
+    });
+    fireEvent.click(delRuleBtn);
+    expect(dispatchedCalls.filter((c) => c.url.includes('/api/admin/rules'))).toHaveLength(1);
+    await act(async () => {
+      resolveInFlight();
+    });
+    await waitFor(() => expect(delRuleBtn.disabled).toBe(false));
+    uRules();
+  });
+
+  it('ConfigAuditPage & App WS state.audit_logs: 1:1 对齐后端 AuditEntry / ConfigVersionRecord 权威字段（无 () 空括号与假 Snapshot）并实时去重合并 WS 审计推送', async () => {
+    const t1 = 1700000100000;
+    const t2 = 1700000200000;
+    const t3 = 1700000350000;
+
+    sessionStorage.setItem(
+      ADMIN_SESSION_STORAGE_KEY,
+      JSON.stringify({
+        session: {
+          session_id: 'sess-r3-audit',
+          token: 'tok-r3-audit',
+          username: 'super_admin',
+          display_name: 'Super Admin',
+          role: 'super_admin',
+          portal: 'admin',
+          created_at_ms: t1,
+          expires_at_ms: Date.now() + 3_600_000,
+        },
+        permissions: {
+          can_access_admin: true,
+          can_access_desk: true,
+          can_manage_accounts_and_users: true,
+          can_edit_risk_ceilings: true,
+          can_trade_or_edit_strategies: true,
+          can_mutate_anything: true,
+        },
+      })
+    );
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.endsWith('/api/auth/me')) {
+          return Response.json({
+            ok: true,
+            authenticated: true,
+            username: 'super_admin',
+            role: 'super_admin',
+            portal: 'admin',
+          });
+        }
+        if (url.endsWith('/api/auth/ws-ticket')) {
+          return Response.json({ ok: true, ticket: 'ws-ticket-audit' });
+        }
+        if (url.endsWith('/api/state')) {
+          return Response.json({
+            boot_epoch_id: 'epoch-r3',
+            snapshot_seq: 1,
+            stats: { execution_mode: 'live', config_version: 7 },
+            audit_logs: [
+              {
+                id: 'aud-101',
+                timestamp_ms: t1,
+                actor: 'super_admin',
+                category: 'config',
+                action: 'import_toml',
+                summary: 'Imported SG-TYO production TOML v7',
+                config_version: 7,
+              },
+            ],
+          });
+        }
+        if (url.endsWith('/api/admin/config/versions')) {
+          return Response.json({
+            versions: [
+              {
+                version: 7,
+                timestamp_ms: t1,
+                actor: 'super_admin',
+                note: 'Import SG-TYO production TOML baseline',
+                toml_snapshot: 'execution_mode = "live"\n',
+              },
+            ],
+          });
+        }
+        if (url.endsWith('/api/admin/audit-logs')) {
+          return Response.json({
+            logs: [
+              {
+                id: 'aud-101',
+                timestamp_ms: t1,
+                actor: 'super_admin',
+                category: 'config',
+                action: 'import_toml',
+                summary: 'Imported SG-TYO production TOML v7',
+                config_version: 7,
+              },
+              {
+                id: 'aud-102',
+                timestamp_ms: t2,
+                actor: 'quant_op',
+                category: 'strategy',
+                action: 'promote_canary',
+                summary: 'Promoted basis-mr-01 to canary_live',
+                config_version: 7,
+              },
+            ],
+          });
+        }
+        if (url.endsWith('/api/admin/config')) {
+          return Response.json({
+            ok: true,
+            version: 7,
+            toml_raw: 'execution_mode = "live"\n',
+            config: {
+              execution_mode: 'live',
+              feed_mode: 'live',
+              symbols: ['BTC/USDT'],
+            },
+          });
+        }
+        return Response.json({ ok: true });
+      })
+    );
+
+    const { container, unmount } = render(
+      <I18nProvider>
+        <App />
+      </I18nProvider>
+    );
+
+    const sysNavBtn = container.querySelector('[data-view="adm-system"]') as HTMLButtonElement | null;
+    expect(sysNavBtn).not.toBeNull();
+    fireEvent.click(sysNavBtn!);
+
+    // 1. Versions tab renders timestamp_ms, note, and actor cleanly without 'Snapshot' or '—' fallback
+    await waitFor(() => {
+      const cfgSection = container.querySelector('#view-adm-config');
+      expect(cfgSection).not.toBeNull();
+      expect(cfgSection?.textContent).toContain('Import SG-TYO production TOML baseline');
+      expect(cfgSection?.textContent).toContain('super_admin');
+      expect(cfgSection?.textContent).toContain(fmtDateTime(t1));
+      expect(cfgSection?.textContent).not.toContain('Snapshot');
+    });
+
+    // 2. Switch to Audit Log tab: aud-101 (present in both HTTP and /api/state) is deduplicated -> count is (2), sorted descending (aud-102 first, aud-101 second), zero '()'
+    const auditTabBtn = await screen.findByRole('tab', { name: '审计日志 (2)' });
+    fireEvent.click(auditTabBtn);
+    await waitFor(() => {
+      const cfgSection = container.querySelector('#view-adm-config')!;
+      const rows = cfgSection.querySelectorAll('tbody tr');
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('quant_op');
+      expect(rows[0].textContent).toContain('strategy');
+      expect(rows[0].textContent).toContain('promote_canary');
+      expect(rows[0].textContent).toContain('v7');
+      expect(rows[0].textContent).toContain('Promoted basis-mr-01 to canary_live');
+      expect(rows[1].textContent).toContain('super_admin');
+      expect(rows[1].textContent).toContain('Imported SG-TYO production TOML v7');
+      expect(cfgSection.textContent).not.toContain('()');
+    });
+
+    // 3. Real-time WS push with state.audit_logs containing duplicate aud-102 + brand-new aud-103 refreshes page immediately in descending timestamp_ms order
+    act(() => {
+      ingestAdminWsRawMessage(
+        JSON.stringify({
+          _partial: true,
+          _view: 'adm-system',
+          boot_epoch_id: 'epoch-r3',
+          snapshot_seq: 5,
+          audit_logs: [
+            {
+              id: 'aud-102',
+              timestamp_ms: t2,
+              actor: 'quant_op',
+              category: 'strategy',
+              action: 'promote_canary',
+              summary: 'Promoted basis-mr-01 to canary_live',
+              config_version: 7,
+            },
+            {
+              id: 'aud-103',
+              timestamp_ms: t3,
+              actor: 'risk_officer',
+              category: 'risk',
+              action: 'trip_circuit_breaker',
+              summary: 'Manual emergency kill-switch activated',
+              config_version: 8,
+            },
+          ],
+        })
+      );
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: '审计日志 (3)', selected: true })).toBeTruthy();
+      const cfgSection = container.querySelector('#view-adm-config')!;
+      const rows = cfgSection.querySelectorAll('tbody tr');
+      expect(rows).toHaveLength(3);
+      expect(rows[0].textContent).toContain('risk_officer');
+      expect(rows[0].textContent).toContain('risk');
+      expect(rows[0].textContent).toContain('trip_circuit_breaker');
+      expect(rows[0].textContent).toContain('v8');
+      expect(rows[0].textContent).toContain('Manual emergency kill-switch activated');
+      expect(rows[1].textContent).toContain('quant_op');
+      expect(rows[2].textContent).toContain('super_admin');
+      expect(cfgSection.textContent).not.toContain('()');
+    });
+
+    window.history.replaceState({}, '', '/');
+    unmount();
   });
 });

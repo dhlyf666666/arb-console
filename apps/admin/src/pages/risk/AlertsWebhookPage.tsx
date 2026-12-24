@@ -1,6 +1,8 @@
 /**
  * 飞书 / Slack / Telegram 告警配置与全链路运行自检诊断单页（`adm-alerts`）：
- * 从 `GET /api/admin/config` 加载全量 `AlertsConfig` 1:1 对齐保存至 `PUT /api/admin/config/alerts`，并集成 `GET /api/admin/diagnostics`。
+ * 从 `GET /api/admin/config` 加载权威 `AlertsConfig` 并保存至 `PUT /api/admin/config/alerts`。
+ * 安全红线（Fail-Closed）：配置接口拉取失败或尚未水合完成时，展示错误横幅并硬锁禁用「保存通道配置」按钮，
+ * 严禁用前端空字符串默认值清空生产 Webhook 告警通道！
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
@@ -21,6 +23,11 @@ export default function AlertsWebhookPage({
   onRefresh: () => void;
 }): React.ReactElement {
   const { t } = useI18n();
+  const [configHydrated, setConfigHydrated] = useState(false);
+  const [loadingConfig, setLoadingConfig] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [diagError, setDiagError] = useState<string | null>(null);
+
   const [alertsEnabled, setAlertsEnabled] = useState(true);
   const [feishuUrl, setFeishuUrl] = useState('');
   const [slackUrl, setSlackUrl] = useState('');
@@ -35,9 +42,18 @@ export default function AlertsWebhookPage({
   const [busy, setBusy] = useState(false);
 
   const loadAlertsAndDiagnostics = useCallback(async () => {
+    setLoadingConfig(true);
     try {
       const bundle = await fetchAdminConfigBundle(apiConfig);
-      if (bundle.config?.alerts) {
+      if (!bundle.config?.alerts) {
+        setConfigHydrated(false);
+        setLoadError(
+          t(
+            '服务端配置缺少 alerts 节点，已锁定保存以防清空生产 Webhook',
+            'Alerts config missing from server response; saving is locked'
+          )
+        );
+      } else {
         const al = bundle.config.alerts;
         setAlertsEnabled(Boolean(al.enabled));
         setFeishuUrl(al.feishu_webhook_url || '');
@@ -49,9 +65,14 @@ export default function AlertsWebhookPage({
         setNotifySkew(al.notify_on_skew ?? true);
         setNotifyKlineTrial(al.notify_on_kline_trial ?? true);
         setNotifyKlineScreening(al.notify_on_kline_screening ?? true);
+        setConfigHydrated(true);
+        setLoadError(null);
       }
-    } catch {
-      // 保留当前表单状态
+    } catch (err) {
+      setConfigHydrated(false);
+      setLoadError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingConfig(false);
     }
 
     try {
@@ -60,17 +81,28 @@ export default function AlertsWebhookPage({
         '/api/admin/diagnostics'
       );
       setDiagnostics(diagRes);
-    } catch {
-      // 诊断读取失败时不阻断告警页
+      setDiagError(null);
+    } catch (err) {
+      setDiagError(err instanceof Error ? err.message : String(err));
     }
-  }, [apiConfig]);
+  }, [apiConfig, t]);
 
   useEffect(() => {
     void loadAlertsAndDiagnostics();
   }, [loadAlertsAndDiagnostics]);
 
+  const saveLocked = busy || loadingConfig || !configHydrated || loadError !== null;
+
   const saveWebhook = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!configHydrated || loadError !== null) {
+      onToast(
+        t('告警配置尚未成功加载，禁止覆写保存', 'Cannot save before authoritative alert config is loaded'),
+        true
+      );
+      return;
+    }
+
     setBusy(true);
     try {
       const payload: AlertsConfig = {
@@ -100,6 +132,7 @@ export default function AlertsWebhookPage({
   };
 
   const testWebhook = async () => {
+    setBusy(true);
     try {
       await adminApiFetch(apiConfig, '/api/admin/alerts/test', {
         method: 'POST',
@@ -109,10 +142,13 @@ export default function AlertsWebhookPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusy(false);
     }
   };
 
   const ackAll = async () => {
+    setBusy(true);
     try {
       await adminApiFetch(apiConfig, '/api/admin/alerts/ack', {
         method: 'POST',
@@ -122,19 +158,33 @@ export default function AlertsWebhookPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusy(false);
     }
   };
 
   return (
     <section id="view-adm-alerts" style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {loadError ? (
+        <div className="alert-banner tone-neg" role="alert">
+          <span>
+            <strong>{t('告警通道配置拉取失败（已硬锁禁止保存以防清空生产 Webhook）：', 'Alerts Config Fetch Failed (Save Locked): ')}</strong>
+            {loadError}
+          </span>
+          <button type="button" className="btn btn-xs" onClick={() => void loadAlertsAndDiagnostics()}>
+            {t('重试加载', 'Retry')}
+          </button>
+        </div>
+      ) : null}
+
       <form className="panel" onSubmit={saveWebhook}>
         <div className="panel-header">
           <h3 className="panel-title">{t('实时风控告警外部飞书 / Slack / Telegram 推送', 'External Alert Channels')}</h3>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-xs" onClick={testWebhook}>
+            <button type="button" className="btn btn-xs" disabled={busy} onClick={testWebhook}>
               {t('发送测试推送', 'Send Test')}
             </button>
-            <button type="submit" className="btn btn-xs btn-primary" disabled={busy}>
+            <button type="submit" className="btn btn-xs btn-primary" disabled={saveLocked}>
               {busy ? t('保存中...', 'Saving...') : t('保存通道配置', 'Save Config')}
             </button>
           </div>
@@ -144,6 +194,7 @@ export default function AlertsWebhookPage({
             <label>{t('飞书机器人 Webhook URL', 'Feishu Bot Webhook URL')}</label>
             <input
               className="mono"
+              disabled={!configHydrated}
               value={feishuUrl}
               onChange={(e) => setFeishuUrl(e.target.value)}
               placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/..."
@@ -153,6 +204,7 @@ export default function AlertsWebhookPage({
             <label>{t('Slack Incoming Webhook URL', 'Slack Webhook URL')}</label>
             <input
               className="mono"
+              disabled={!configHydrated}
               value={slackUrl}
               onChange={(e) => setSlackUrl(e.target.value)}
               placeholder="https://hooks.slack.com/services/..."
@@ -162,6 +214,7 @@ export default function AlertsWebhookPage({
             <label>Telegram Bot Token</label>
             <input
               type="password"
+              disabled={!configHydrated}
               value={tgToken}
               onChange={(e) => setTgToken(e.target.value)}
               placeholder="123456:ABC-DEF..."
@@ -169,7 +222,12 @@ export default function AlertsWebhookPage({
           </div>
           <div className="field">
             <label>Telegram Chat ID</label>
-            <input className="mono" value={tgChatId} onChange={(e) => setTgChatId(e.target.value)} />
+            <input
+              className="mono"
+              disabled={!configHydrated}
+              value={tgChatId}
+              onChange={(e) => setTgChatId(e.target.value)}
+            />
           </div>
         </div>
         <div
@@ -179,6 +237,7 @@ export default function AlertsWebhookPage({
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
+              disabled={!configHydrated}
               checked={alertsEnabled}
               onChange={(e) => setAlertsEnabled(e.target.checked)}
             />
@@ -187,6 +246,7 @@ export default function AlertsWebhookPage({
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
+              disabled={!configHydrated}
               checked={notifyBreaker}
               onChange={(e) => setNotifyBreaker(e.target.checked)}
             />
@@ -195,6 +255,7 @@ export default function AlertsWebhookPage({
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
+              disabled={!configHydrated}
               checked={notifyRollback}
               onChange={(e) => setNotifyRollback(e.target.checked)}
             />
@@ -203,6 +264,7 @@ export default function AlertsWebhookPage({
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
+              disabled={!configHydrated}
               checked={notifySkew}
               onChange={(e) => setNotifySkew(e.target.checked)}
             />
@@ -211,6 +273,7 @@ export default function AlertsWebhookPage({
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
+              disabled={!configHydrated}
               checked={notifyKlineTrial}
               onChange={(e) => setNotifyKlineTrial(e.target.checked)}
             />
@@ -219,6 +282,7 @@ export default function AlertsWebhookPage({
           <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <input
               type="checkbox"
+              disabled={!configHydrated}
               checked={notifyKlineScreening}
               onChange={(e) => setNotifyKlineScreening(e.target.checked)}
             />
@@ -231,15 +295,20 @@ export default function AlertsWebhookPage({
         <div className="panel-header">
           <h3 className="panel-title">{t('系统风控与运维告警历史', 'System Alert History')}</h3>
           <div style={{ display: 'flex', gap: 8 }}>
-            <button type="button" className="btn btn-xs" onClick={() => void loadAlertsAndDiagnostics()}>
+            <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void loadAlertsAndDiagnostics()}>
               {t('刷新系统自检', 'Run Diagnostics')}
             </button>
-            <button type="button" className="btn btn-xs" onClick={ackAll}>
+            <button type="button" className="btn btn-xs" disabled={busy} onClick={ackAll}>
               {t('全部确认已读', 'Acknowledge All')}
             </button>
           </div>
         </div>
-        {diagnostics ? (
+        {diagError ? (
+          <div className="panel-body neg" style={{ fontSize: 'var(--text-caption-1)', borderBottom: '0.5px solid var(--separator)' }}>
+            {t('系统自检拉取异常: ', 'Diagnostics error: ')}
+            {diagError}
+          </div>
+        ) : diagnostics ? (
           <div
             className="panel-body mono muted"
             style={{

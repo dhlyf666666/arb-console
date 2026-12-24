@@ -3,13 +3,14 @@
  * 对齐 `/api/admin/instances/:id/toggle`、`/api/admin/positions/:id/close`、`/api/admin/positions/close-all` 与 `/api/admin/positions/settle-funding`。
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
   RecordStatus,
   PnlAmount,
   LiveBoard,
   fmtDateTime,
   fmtNum,
+  getStageLabel,
   hedgeTotals,
   useI18n,
 } from '@arb/web-core';
@@ -34,9 +35,24 @@ export default function LiveMonitorPage({
   onRequestConfirm,
   onOpenStrategyDetail,
 }: LiveMonitorPageProps): React.ReactElement {
-  const { t } = useI18n();
+  const { isEn, t } = useI18n();
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const isBusy = busyKey !== null;
 
   const handleSettleFunding = async () => {
+    if (isBusy) return;
+    const ok = await onRequestConfirm({
+      title: t('确认触发全市场资金费结算同步', 'Confirm Settling Funding'),
+      message: t(
+        '将立即按最新资金费率快照同步结算所有在途对冲持仓的累计资金费。是否继续？',
+        'Settle accrued funding across all open hedged positions now?'
+      ),
+      confirmLabel: t('确认结算', 'Settle Funding'),
+      danger: false,
+    });
+    if (!ok) return;
+
+    setBusyKey('settle-funding');
     try {
       await adminApiFetch(apiConfig, '/api/admin/positions/settle-funding', {
         method: 'POST',
@@ -46,10 +62,13 @@ export default function LiveMonitorPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleCloseSinglePosition = async (posId: string, symbol?: string) => {
+    if (isBusy) return;
     const ok = await onRequestConfirm({
       title: t('确认平仓对冲组合', 'Confirm Closing Hedged Position'),
       subject: {
@@ -69,6 +88,7 @@ export default function LiveMonitorPage({
     });
     if (!ok) return;
 
+    setBusyKey(`close:${posId}`);
     try {
       await adminApiFetch(
         apiConfig,
@@ -82,10 +102,13 @@ export default function LiveMonitorPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleCloseAllPositions = async (groupCount: number) => {
+    if (isBusy) return;
     const ok = await onRequestConfirm({
       title: t('确认一键平仓全部在途对冲组合', 'Confirm Close All Hedged Positions'),
       subject: {
@@ -105,6 +128,7 @@ export default function LiveMonitorPage({
     });
     if (!ok) return;
 
+    setBusyKey('close-all');
     try {
       await adminApiFetch(apiConfig, '/api/admin/positions/close-all', {
         method: 'POST',
@@ -114,11 +138,37 @@ export default function LiveMonitorPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
   const handleQuickToggle = async (item: InstanceLiveMonitorView) => {
+    if (isBusy) return;
     const nextEnabled = !item.enabled;
+    const ok = await onRequestConfirm({
+      title: nextEnabled
+        ? t(`确认启动策略 ${item.name}`, `Confirm Starting Strategy ${item.name}`)
+        : t(`确认停用策略 ${item.name}`, `Confirm Stopping Strategy ${item.name}`),
+      subject: {
+        label: t('策略实例与阶段', 'Strategy & Stage'),
+        value: `${item.name} (${item.instance_id}) · ${getStageLabel(item.stage ?? '', isEn)}`,
+      },
+      message: nextEnabled
+        ? t(
+            '启动后该策略将立即参与实时盘口扫描并按所在阶段授权下发委托。确定继续吗？',
+            'Starting resumes real-time signal evaluation and order dispatch for this strategy. Proceed?'
+          )
+        : t(
+            '停用后将阻断后续新开仓，但不会自动平掉当前在途持仓。确定停用吗？',
+            'Stopping halts new order entries without automatically closing existing open positions. Proceed?'
+          ),
+      confirmLabel: nextEnabled ? t('确认启用', 'Start') : t('确认停用', 'Stop'),
+      danger: nextEnabled && (item.stage === 'canary_live' || item.stage === 'production_live'),
+    });
+    if (!ok) return;
+
+    setBusyKey(`toggle:${item.instance_id}`);
     try {
       await adminApiFetch(
         apiConfig,
@@ -140,6 +190,8 @@ export default function LiveMonitorPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyKey(null);
     }
   };
 
@@ -150,10 +202,15 @@ export default function LiveMonitorPage({
       onOpenStrategyDetail={onOpenStrategyDetail}
       toolbar={reconciled => (
         <div className="row-actions">
-          <button type="button" className="btn btn-xs" onClick={handleSettleFunding}>
+          <button type="button" className="btn btn-xs" disabled={isBusy} onClick={handleSettleFunding}>
             {t('同步资金费结算', 'Settle Funding')}
           </button>
-          <button type="button" className="btn btn-xs btn-danger" onClick={() => handleCloseAllPositions(reconciled.groups.length)}>
+          <button
+            type="button"
+            className="btn btn-xs btn-danger"
+            disabled={isBusy || reconciled.groups.length === 0}
+            onClick={() => handleCloseAllPositions(reconciled.groups.length)}
+          >
             {t('一键平仓全部组合', 'Close All Hedges')}
           </button>
         </div>
@@ -163,9 +220,17 @@ export default function LiveMonitorPage({
           <button type="button" className="btn btn-xs btn-tinted" onClick={() => onOpenStrategyDetail(item.instance_id)}>
             {t('策略详情', 'Details')}
           </button>
-          <button type="button" className={item.enabled ? 'btn btn-xs btn-warning' : 'btn btn-xs tag-positive'}
-            onClick={() => handleQuickToggle(item)}>
-            {item.enabled ? t('停用', 'Stop') : t('启用', 'Start')}
+          <button
+            type="button"
+            disabled={isBusy}
+            className={item.enabled ? 'btn btn-xs btn-warning' : 'btn btn-xs tag-positive'}
+            onClick={() => handleQuickToggle(item)}
+          >
+            {busyKey === `toggle:${item.instance_id}`
+              ? t('处理中...', 'Working...')
+              : item.enabled
+                ? t('停用', 'Stop')
+                : t('启用', 'Start')}
           </button>
         </>
       )}
@@ -213,11 +278,14 @@ export default function LiveMonitorPage({
                           id={`btn-close-pos-${grp.position.id}`}
                           type="button"
                           className="btn btn-xs btn-danger"
+                          disabled={isBusy}
                           onClick={() =>
                             handleCloseSinglePosition(grp.position.id, grp.position.symbol)
                           }
                         >
-                          {t('平仓', 'Close')}
+                          {busyKey === `close:${grp.position.id}`
+                            ? t('平仓中...', 'Closing...')
+                            : t('平仓', 'Close')}
                         </button>
                       </div>
                     </td>

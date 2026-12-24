@@ -145,7 +145,10 @@ function PositionsTable({
           <EmptyRow colSpan={colSpan} />
         ) : (
           list.map((row, idx) => {
-            const isHedged = row.status === 'hedged';
+            const isHedged =
+              row.status === 'hedged' ||
+              row.status === 'pending_sync' ||
+              Boolean(row.details);
             const qty = isHedged ? row.base_qty : row.quantity;
             const entry = isHedged ? row.entry_perp_price ?? row.entry_spot_price : row.entry_price;
             const mark = isHedged ? row.current_perp_price ?? row.current_spot_price : row.mark_price;
@@ -154,6 +157,10 @@ function PositionsTable({
             const venueText = isHedged && row.short_exchange
               ? `${String(row.exchange ?? '').toUpperCase()} / ${String(row.short_exchange).toUpperCase()}`
               : String(row.exchange ?? '').toUpperCase();
+            const statusKey =
+              row.reconciliation_status && row.reconciliation_status !== 'verified'
+                ? row.reconciliation_status
+                : row.status;
             return (
               <tr key={`positions-${recordRowKey(row as unknown as Record<string, unknown>)}-${idx}`}>
                 <td>
@@ -190,7 +197,7 @@ function PositionsTable({
                 <td>
                   <div className="mono">{fmtPrice(liq)}</div>
                   <div style={{ marginTop: 2 }}>
-                    <RecordStatus value={row.status} />
+                    <RecordStatus value={statusKey} />
                   </div>
                 </td>
                 <td className="mono" style={RIGHT_ALIGN}>

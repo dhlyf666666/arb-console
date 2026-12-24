@@ -125,6 +125,7 @@ button:disabled { opacity: .48; cursor: not-allowed; }
 
 /* 导航和正文分别滚动，长菜单与宽表格都留在自己的区域内。 */
 .app-shell { display: flex; height: 100vh; height: 100dvh; }
+.app-shell.collapsed .desktop-toggle { color: var(--accent-text); background: var(--accent-blue-tint); }
 .sidebar {
   flex: 0 0 clamp(232px, 18.5vw, 260px);
   display: flex;
@@ -383,6 +384,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 }
 .modal-card { max-height: min(90dvh, 100dvh - 32px); overflow: auto; overscroll-behavior: contain; scroll-padding-block: 80px; }
 .modal-card > * { flex-shrink: 0; }
+.modal-body { display: flex; flex-direction: column; gap: var(--space-3); min-width: 0; }
 .modal-header, .modal-actions { display: flex; align-items: center; gap: 10px; }
 .modal-header { justify-content: space-between; }
 .modal-title { font-size: var(--text-title-3); margin: 0; }
@@ -419,6 +421,7 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 .alert-banner.tone-neg { color: var(--accent-red); background: var(--accent-red-tint); border-color: transparent; }
 .alert-banner.tone-warn { color: var(--accent-amber); background: var(--accent-amber-tint); border-color: transparent; }
 .alert-banner.tone-pos { color: var(--accent-green); background: var(--accent-green-tint); border-color: transparent; }
+.alert-banner.tone-cyan { color: var(--accent-text); background: var(--accent-blue-tint); border-color: transparent; }
 .toast-stack {
   position: fixed;
   right: 16px;
@@ -660,12 +663,36 @@ input:focus-visible, textarea:focus-visible, select:focus-visible { outline-offs
 /* 策略详情沿用同一套标题行和状态条，说明文字从指南入口进入。 */
 .strategy-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; overflow-wrap: anywhere; }
 .strategy-exec-overview { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.strategy-kpi-grid .kpi-card { display: flex; flex-direction: column; justify-content: space-between; gap: var(--space-1); }
+@container (min-width: 761px) and (max-width: 1040px) {
+  .strategy-kpi-grid { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.strategy-exec-diag .panel-body { padding-block: var(--space-4); gap: var(--space-4); }
+@container (min-width: 840px) {
+  .strategy-exec-diag .grid-3 > div + div {
+    border-inline-start: 1px solid var(--separator);
+    padding-inline-start: var(--space-4);
+  }
+}
 .strategy-diag-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 4px; font-size: var(--text-footnote); font-weight: 600; }
 .detail-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
 .detail-heading h2 { display: inline; font-size: var(--text-title-3); margin: 0 var(--space-2) 0 0; }
 .detail-heading .btn-tinted { margin-left: auto; }
 .strategy-detail .tag { white-space: normal; }
 .strategy-title { min-width: 0; }
+.strategy-title-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.strategy-title-main h2 {
+  margin: 0;
+  font-size: var(--text-title-3);
+  font-weight: 650;
+  line-height: 1.3;
+}
 .strategy-title-line, .strategy-title-meta {
   display: flex;
   align-items: center;

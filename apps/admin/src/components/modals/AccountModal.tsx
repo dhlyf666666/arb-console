@@ -668,12 +668,12 @@ export function AccountModal({
     let feeHeaderTag = <span className="tag">{t('本地模拟自定义', 'Paper Custom')}</span>;
     if (isAutoSyncedFeeEnv) {
       if (isBothApiSynced) {
-        feeHeaderTag = <span className="tag tag-green">{t('交易所精准同步', 'Exact API Sync')}</span>;
+        feeHeaderTag = <span className="tag tag-positive">{t('交易所精准同步', 'Exact API Sync')}</span>;
       } else if (isSpotOnlyApi) {
         feeHeaderTag = <span className="tag tag-cyan">{t('现货接口同步 · 永续成交校准', 'Spot API · Perp Fill-Calibrated')}</span>;
       } else if (harvestedCount > 0) {
         feeHeaderTag = (
-          <span className="tag tag-green">
+          <span className="tag tag-positive">
             {t(`VIP0 基线 · 已成交校准 ${harvestedCount} 币对`, `VIP0 · ${harvestedCount} Fill-Calibrated`)}
           </span>
         );
@@ -789,7 +789,7 @@ export function AccountModal({
                     </span>
                     <span className="mono">{ov.maker_bps} / {ov.taker_bps} bps</span>
                     <span>
-                      <span className={`tag ${ov.origin === 'exchange_api' ? 'tag-green' : 'tag-cyan'}`}>
+                      <span className={`tag ${ov.origin === 'exchange_api' ? 'tag-positive' : 'tag-cyan'}`}>
                         {ov.origin === 'exchange_api'
                           ? t('API 精准', 'API Exact')
                           : t('成交回执校准', 'Fill Calibrated')}

@@ -692,29 +692,128 @@ export function KlineScreeningPanel({
   );
 }
 
-function EquityCurveChart({ curves }: { curves: CandidateScreeningResult[] }): React.ReactElement {
-  const palette = ['#007aff', '#127632', '#934d00', '#ce2016'];
-  const allVals = curves.flatMap((c) => c.equity_curve.flatMap((p) => [Number(p.equity_usd), Number(p.benchmark_usd)]));
-  const minV = Math.min(...allVals, 80);
-  const maxV = Math.max(...allVals, 120);
-  const span = Math.max(1, maxV - minV);
+/**
+ * 符合 Apple HIG 亮/暗双色对比度红线（>= 4.5:1）的语义净值曲线调色板：
+ * - 亮色表面 `--bg-2` (#f1f3f6): 5.21:1 / 5.20:1 / 5.73:1 / 4.93:1
+ * - 暗色表面 `--bg-2` (#2c2c2e): 5.01:1 / 8.70:1 / 8.98:1 / 5.76:1
+ */
+export const EQUITY_CURVE_PALETTE = [
+  'var(--accent-text)',
+  'var(--accent-green)',
+  'var(--accent-amber)',
+  'var(--accent-red)',
+] as const;
+
+/**
+ * 单次 `for...of` 线性扫描求解多条净值与基准曲线的纵轴极值，支持 100,000+ 数据点零调用栈溢出与零临时大数组分配。
+ */
+export function computeEquityCurveBounds(
+  curves: ReadonlyArray<{
+    equity_curve: ReadonlyArray<{ equity_usd: string | number; benchmark_usd: string | number }>;
+  }>
+): { minV: number; maxV: number; span: number } {
+  let minV = 80;
+  let maxV = 120;
+  for (const curve of curves) {
+    for (const pt of curve.equity_curve) {
+      const eq = Number(pt.equity_usd);
+      if (Number.isFinite(eq)) {
+        if (eq < minV) minV = eq;
+        if (eq > maxV) maxV = eq;
+      }
+      const bm = Number(pt.benchmark_usd);
+      if (Number.isFinite(bm)) {
+        if (bm < minV) minV = bm;
+        if (bm > maxV) maxV = bm;
+      }
+    }
+  }
+  return { minV, maxV, span: Math.max(1, maxV - minV) };
+}
+
+/**
+ * 将任意长度净值序列映射为 SVG 折线路径；当序列点数超过像素列分辨率上限时按桶保留首尾与极值包络，确保峰值与最大回撤零失真。
+ */
+function buildEquitySvgPath(
+  rawPoints: readonly number[],
+  minV: number,
+  span: number,
+  width: number,
+  height: number
+): string {
+  const n = rawPoints.length;
+  if (n === 0) return '';
+  const maxBuckets = width;
+  const projectY = (v: number) => height - ((v - minV) / span) * (height - 20) - 10;
+  const projectX = (idx: number) => (idx / Math.max(1, n - 1)) * width;
+
+  const segments: string[] = [];
+  if (n <= maxBuckets * 2) {
+    for (let i = 0; i < n; i++) {
+      segments.push(
+        `${i === 0 ? 'M' : 'L'}${projectX(i).toFixed(1)},${projectY(rawPoints[i]).toFixed(1)}`
+      );
+    }
+    return segments.join(' ');
+  }
+
+  const bucketSize = n / maxBuckets;
+  let started = false;
+  const pushIdx = (idx: number) => {
+    segments.push(
+      `${started ? 'L' : 'M'}${projectX(idx).toFixed(1)},${projectY(rawPoints[idx]).toFixed(1)}`
+    );
+    started = true;
+  };
+
+  for (let b = 0; b < maxBuckets; b++) {
+    const start = Math.floor(b * bucketSize);
+    const end = b === maxBuckets - 1 ? n : Math.min(n, Math.floor((b + 1) * bucketSize));
+    if (start >= end) continue;
+
+    let minIdx = start;
+    let maxIdx = start;
+    for (let i = start + 1; i < end; i++) {
+      if (rawPoints[i] < rawPoints[minIdx]) minIdx = i;
+      if (rawPoints[i] > rawPoints[maxIdx]) maxIdx = i;
+    }
+
+    if (b === 0) pushIdx(start);
+    if (minIdx <= maxIdx) {
+      if (minIdx !== start) pushIdx(minIdx);
+      if (maxIdx !== minIdx) pushIdx(maxIdx);
+    } else {
+      if (maxIdx !== start) pushIdx(maxIdx);
+      if (minIdx !== maxIdx) pushIdx(minIdx);
+    }
+    if (b === maxBuckets - 1 && end - 1 !== minIdx && end - 1 !== maxIdx) {
+      pushIdx(end - 1);
+    }
+  }
+  return segments.join(' ');
+}
+
+export function EquityCurveChart({
+  curves,
+}: {
+  curves: ReadonlyArray<
+    Pick<CandidateScreeningResult, 'strategy_id' | 'oos_return_pct' | 'equity_curve'>
+  >;
+}): React.ReactElement {
+  const { minV, span } = computeEquityCurveBounds(curves);
   const w = 720;
   const h = 180;
-  const toPath = (pts: number[]) =>
-    pts
-      .map((v, i) => {
-        const x = (i / Math.max(1, pts.length - 1)) * w;
-        const y = h - ((v - minV) / span) * (h - 20) - 10;
-        return `${i === 0 ? 'M' : 'L'}${x.toFixed(1)},${y.toFixed(1)}`;
-      })
-      .join(' ');
   const benchPts = curves[0]?.equity_curve.map((p) => Number(p.benchmark_usd)) ?? [];
 
   return (
     <div style={{ background: 'var(--bg-2)', borderRadius: 12, padding: 12 }}>
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginBottom: 8, fontSize: 12 }}>
         {curves.map((c, idx) => (
-          <span key={c.strategy_id} className="mono" style={{ color: palette[idx % palette.length] }}>
+          <span
+            key={c.strategy_id}
+            className="mono"
+            style={{ color: EQUITY_CURVE_PALETTE[idx % EQUITY_CURVE_PALETTE.length] }}
+          >
             ━ {c.strategy_id} ({c.oos_return_pct}%)
           </span>
         ))}
@@ -722,14 +821,26 @@ function EquityCurveChart({ curves }: { curves: CandidateScreeningResult[] }): R
       </div>
       <svg viewBox={`0 0 ${w} ${h}`} style={{ width: '100%', height: 180 }}>
         {benchPts.length > 1 && (
-          <path d={toPath(benchPts)} fill="none" stroke="var(--label-2)" strokeWidth={1.5} strokeDasharray="4 4" />
+          <path
+            d={buildEquitySvgPath(benchPts, minV, span, w, h)}
+            fill="none"
+            stroke="var(--label-2)"
+            strokeWidth={1.5}
+            strokeDasharray="4 4"
+          />
         )}
         {curves.map((c, idx) => (
           <path
             key={c.strategy_id}
-            d={toPath(c.equity_curve.map((p) => Number(p.equity_usd)))}
+            d={buildEquitySvgPath(
+              c.equity_curve.map((p) => Number(p.equity_usd)),
+              minV,
+              span,
+              w,
+              h
+            )}
             fill="none"
-            stroke={palette[idx % palette.length]}
+            stroke={EQUITY_CURVE_PALETTE[idx % EQUITY_CURVE_PALETTE.length]}
             strokeWidth={2}
           />
         ))}

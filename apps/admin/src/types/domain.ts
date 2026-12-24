@@ -485,15 +485,17 @@ export interface AdminConfigResponse {
   toml_raw: string;
 }
 
+/**
+ * 严格对齐后端 `AuditEntry` 权威 JSON 字段（零历史兼容别名）。
+ */
 export interface AuditLogEntry {
-  seq_id?: number;
-  id?: string | number;
+  id: string;
   timestamp_ms: number;
   actor: string;
-  role: string;
+  category: string;
   action: string;
-  target?: string;
-  detail?: string;
+  summary: string;
+  config_version: number;
 }
 
 export interface BacktestRequestPayload {
@@ -542,5 +544,6 @@ export interface DashboardStatePayload extends Omit<SharedTelemetryStateView, 'e
   instances?: StrategyInstance[];
   account_pool_usage?: AccountPoolUsageView[];
   pool_conflicts?: StrategyPoolConflictView[];
+  audit_logs?: AuditLogEntry[];
   diagnostics?: Record<string, unknown>;
 }

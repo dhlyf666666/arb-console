@@ -2,7 +2,7 @@
  * 币对账户路由与单向风控规则单页（`adm-rules`）：对齐 `SymbolRoutingRule` 权威字段与 `DELETE /api/admin/rules?symbol=`。
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { getDepthLabel, useI18n } from '@arb/web-core';
 import { adminApiFetch, type ApiClientConfig } from '../../api/httpClient';
 import type { ConfirmDialogState } from '../../components/ConfirmDialog';
@@ -26,9 +26,14 @@ export default function RulesPage({
   onOpenEditRule: (rule: SymbolRoutingRule) => void;
 }): React.ReactElement {
   const { isEn, t } = useI18n();
+  const [busyRuleKey, setBusyRuleKey] = useState<string | null>(null);
   const rules = state?.rules ?? [];
 
+  /**
+   * 删除指定币对账户池路由规则（`DELETE /api/admin/rules?symbol=`），确认后异步请求期间以 `busyRuleKey` 锁定按钮防止重复提交。
+   */
   const handleDelete = async (sym: string) => {
+    if (busyRuleKey === sym) return;
     const ok = await onRequestConfirm({
       title: t(`确认删除路由规则 ${sym}`, `Delete Routing Rule ${sym}`),
       message: t('删除后该币对将回退至全局默认账户池路由。', 'Pair will revert to default routing.'),
@@ -37,6 +42,7 @@ export default function RulesPage({
     });
     if (!ok) return;
 
+    setBusyRuleKey(sym);
     try {
       await adminApiFetch(
         apiConfig,
@@ -47,6 +53,8 @@ export default function RulesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyRuleKey(null);
     }
   };
 
@@ -98,12 +106,18 @@ export default function RulesPage({
                   <td className="mono">{(r.perp_account_ids ?? []).join(', ') || '—'}</td>
                   <td>
                     <div style={{ display: 'flex', gap: 6 }}>
-                      <button type="button" className="btn btn-xs" onClick={() => onOpenEditRule(r)}>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        disabled={busyRuleKey === r.symbol}
+                        onClick={() => onOpenEditRule(r)}
+                      >
                         {t('编辑', 'Edit')}
                       </button>
                       <button
                         type="button"
                         className="btn btn-xs btn-danger"
+                        disabled={busyRuleKey === r.symbol}
                         onClick={() => handleDelete(r.symbol)}
                       >
                         {t('删除', 'Delete')}

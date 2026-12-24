@@ -39,7 +39,7 @@ export function AdminFrame(props: {
     >
       {state?.history_cutover ? (
         <div
-          className="alert-banner tone-info"
+          className="alert-banner tone-cyan"
           role="status"
           style={{ marginBottom: 16, fontSize: 'var(--text-footnote)', lineHeight: 1.45 }}
         >

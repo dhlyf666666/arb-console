@@ -1,6 +1,7 @@
 /**
  * 分布式执行节点拓扑、排空演练与租约围栏策略单页（`adm-fleet`）：
  * 对齐 `POST /api/admin/fleet/nodes/:id/drain`、`POST /api/admin/fleet/nodes/:id/failover-drill` 与 `PUT /api/admin/fleet/policy`（强制校验 `heartbeat_timeout_ms > lease_ttl_ms`）。
+ * 集群租约策略尚未水合时硬锁保存按钮，节点排空与故障演练配备 `busyNodeId` 防连点锁，未水合指标诚实显示 `'—'`。
  */
 
 import React, { useEffect, useState } from 'react';
@@ -25,6 +26,7 @@ export default function FleetNodesPage({
   const { t } = useI18n();
   const fleet = state?.fleet;
   const nodes = fleet?.nodes ?? [];
+  const policyHydrated = Boolean(fleet && typeof fleet.lease_ttl_ms === 'number');
 
   const [autoFailover, setAutoFailover] = useState<boolean>(
     fleet?.auto_failover_enabled ?? true
@@ -34,6 +36,7 @@ export default function FleetNodesPage({
     String(fleet?.heartbeat_timeout_ms ?? 8000)
   );
   const [busyPolicy, setBusyPolicy] = useState(false);
+  const [busyNodeId, setBusyNodeId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!fleet) return;
@@ -49,6 +52,7 @@ export default function FleetNodesPage({
   }, [fleet?.auto_failover_enabled, fleet?.lease_ttl_ms, fleet?.heartbeat_timeout_ms]);
 
   const toggleDrain = async (node: WorkerNodeSnapshot) => {
+    if (busyNodeId) return;
     const isDraining = node.draining ?? node.status === 'draining';
     const nextDrain = !isDraining;
     if (nextDrain) {
@@ -72,6 +76,7 @@ export default function FleetNodesPage({
       if (!ok) return;
     }
 
+    setBusyNodeId(node.node_id);
     try {
       await adminApiFetch(
         apiConfig,
@@ -89,10 +94,13 @@ export default function FleetNodesPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyNodeId(null);
     }
   };
 
   const triggerFailoverDrill = async (nodeId: string) => {
+    if (busyNodeId) return;
     const ok = await onRequestConfirm({
       title: t('确认执行节点租约故障转移演练', 'Confirm Worker Lease Failover Drill'),
       subject: {
@@ -112,21 +120,33 @@ export default function FleetNodesPage({
     });
     if (!ok) return;
 
+    setBusyNodeId(nodeId);
     try {
       await adminApiFetch(
         apiConfig,
         `/api/admin/fleet/nodes/${encodeURIComponent(nodeId)}/failover-drill`,
         { method: 'POST', body: '{}' }
       );
-      onToast(t(`已触发节点 ${nodeId} 租约纪元递增与故障转移演练`, `Failover drill executed on ${nodeId}`));
+      onToast(
+        t(`已触发节点 ${nodeId} 租约纪元递增与故障转移演练`, `Failover drill executed on ${nodeId}`)
+      );
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusyNodeId(null);
     }
   };
 
   const saveFleetPolicy = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!policyHydrated) {
+      onToast(
+        t('集群租约策略尚未同步水合，禁止覆写保存', 'Fleet lease policy is not hydrated yet'),
+        true
+      );
+      return;
+    }
     const ttl = parseStrictFiniteNumber(leaseTtlMs);
     const hbTimeout = parseStrictFiniteNumber(heartbeatTimeoutMs);
     if (ttl === null || ttl < 1000 || hbTimeout === null || hbTimeout <= ttl) {
@@ -171,7 +191,9 @@ export default function FleetNodesPage({
         <div className="kpi-card">
           <span className="kpi-label">{t('排空维护 / 离线节点', 'Draining / Offline')}</span>
           <div className="kpi-value">
-            {fleet
+            {fleet &&
+            fleet.draining_workers_count != null &&
+            fleet.offline_workers_count != null
               ? `${fleet.draining_workers_count} / ${fleet.offline_workers_count}`
               : '—'}
           </div>
@@ -186,8 +208,14 @@ export default function FleetNodesPage({
 
       <form className="panel" onSubmit={saveFleetPolicy}>
         <div className="panel-header">
-          <h3 className="panel-title">{t('防脑裂租约 TTL 与自动故障转移策略', 'Split-Brain Fencing & Failover Policy')}</h3>
-          <button type="submit" className="btn btn-xs btn-primary" disabled={busyPolicy}>
+          <h3 className="panel-title">
+            {t('防脑裂租约 TTL 与自动故障转移策略', 'Split-Brain Fencing & Failover Policy')}
+          </h3>
+          <button
+            type="submit"
+            className="btn btn-xs btn-primary"
+            disabled={busyPolicy || !policyHydrated}
+          >
             {busyPolicy ? t('更新中...', 'Saving...') : t('保存集群策略', 'Save Policy')}
           </button>
         </div>
@@ -198,16 +226,20 @@ export default function FleetNodesPage({
               className="mono"
               type="number"
               min={1000}
+              disabled={!policyHydrated}
               value={leaseTtlMs}
               onChange={(e) => setLeaseTtlMs(e.target.value)}
             />
           </div>
           <div className="field">
-            <label>{t('心跳失联接管阈值 (Heartbeat Timeout ms > TTL)', 'Heartbeat Timeout (ms > TTL)')}</label>
+            <label>
+              {t('心跳失联接管阈值 (Heartbeat Timeout ms > TTL)', 'Heartbeat Timeout (ms > TTL)')}
+            </label>
             <input
               className="mono"
               type="number"
               min={1500}
+              disabled={!policyHydrated}
               value={heartbeatTimeoutMs}
               onChange={(e) => setHeartbeatTimeoutMs(e.target.value)}
             />
@@ -216,6 +248,7 @@ export default function FleetNodesPage({
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <input
                 type="checkbox"
+                disabled={!policyHydrated}
                 checked={autoFailover}
                 onChange={(e) => setAutoFailover(e.target.checked)}
               />
@@ -227,7 +260,9 @@ export default function FleetNodesPage({
 
       <div className="panel">
         <div className="panel-header">
-          <h3 className="panel-title">{t('跨地域执行节点拓扑与交易所网络 RTT', 'Multi-Region Execution Workers & Venue RTTs')}</h3>
+          <h3 className="panel-title">
+            {t('跨地域执行节点拓扑与交易所网络 RTT', 'Multi-Region Execution Workers & Venue RTTs')}
+          </h3>
         </div>
         <div className="table-wrap">
           <table>
@@ -245,7 +280,8 @@ export default function FleetNodesPage({
               {nodes.length > 0 ? (
                 nodes.map((n) => {
                   const isDraining = n.draining ?? n.status === 'draining';
-                  const memMb = n.memory_mb ?? n.rss_mem_mb ?? 0;
+                  const memMb = n.memory_mb ?? n.rss_mem_mb;
+                  const rowBusy = busyNodeId === n.node_id;
                   return (
                     <tr key={n.node_id}>
                       <td>
@@ -269,7 +305,8 @@ export default function FleetNodesPage({
                         <span className="mono muted">e{n.node_lease_epoch}</span>
                       </td>
                       <td className="mono">
-                        {fmtNum(n.cpu_usage_pct ?? 0, 1)}% · {fmtNum(memMb, 0)} MB
+                        {n.cpu_usage_pct != null ? `${fmtNum(n.cpu_usage_pct, 1)}%` : '—'} ·{' '}
+                        {memMb != null ? `${fmtNum(memMb, 0)} MB` : '—'}
                       </td>
                       <td>
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
@@ -288,6 +325,7 @@ export default function FleetNodesPage({
                           <button
                             type="button"
                             className="btn btn-xs"
+                            disabled={rowBusy}
                             onClick={() => toggleDrain(n)}
                           >
                             {isDraining ? t('恢复上线', 'Undrain') : t('排空维护', 'Drain')}
@@ -295,6 +333,7 @@ export default function FleetNodesPage({
                           <button
                             type="button"
                             className="btn btn-xs btn-tinted"
+                            disabled={rowBusy}
                             onClick={() => triggerFailoverDrill(n.node_id)}
                           >
                             {t('故障演练', 'Failover Drill')}

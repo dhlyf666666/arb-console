@@ -155,24 +155,35 @@ export function InstanceModal({
       return;
     }
 
-    const promotingToProdLive =
-      stage === 'production_live' && (!isEdit || editingInstance?.stage !== 'production_live');
-    if (promotingToProdLive && onRequestConfirm) {
+    const promotingToLive =
+      (stage === 'canary_live' || stage === 'production_live') &&
+      (!isEdit || editingInstance?.stage !== stage);
+    if (promotingToLive && onRequestConfirm) {
+      const isProd = stage === 'production_live';
       const ok = await onRequestConfirm({
-        title: t('确认晋升至全额实盘 (production_live)', 'Confirm Promotion to Production Live'),
+        title: isProd
+          ? t('确认晋升至全额实盘 (production_live)', 'Confirm Promotion to Production Live')
+          : t('确认切换至金丝雀小额实盘 (canary_live)', 'Confirm Switching to Canary Live'),
         subject: {
           label: t('策略实例', 'Strategy Instance'),
           value: `${name.trim() || getArchetypeLabel(archetype, isEn)} (${instanceId.trim()})`,
         },
         message: t(
-          `该实例将以 $${alloc} 资金上限在真实交易所账户执行实盘发单。确定切换到 production_live 吗？`,
-          `This strategy will execute real exchange orders up to $${alloc} capital cap. Switch to production_live?`
+          `该实例将以 $${alloc} 资金上限（单笔 $${notional}）在真实交易所账户执行实盘发单。确定切换到 ${stage} 吗？`,
+          `This strategy will execute real exchange orders up to $${alloc} capital cap ($${notional}/order). Switch to ${stage}?`
         ),
-        consequence: t(
-          '若未完成金丝雀实盘 (canary_live) 验证直接切入全额实盘，可能产生真实滑点与手续费敞口。',
-          'Skipping canary_live validation exposes full allocated capital to live market execution and fees.'
-        ),
-        confirmLabel: t('确认切入全额实盘', 'Promote to Production Live'),
+        consequence: isProd
+          ? t(
+              '若未完成金丝雀实盘 (canary_live) 验证直接切入全额实盘，可能产生真实滑点与手续费敞口。',
+              'Skipping canary_live validation exposes full allocated capital to live market execution and fees.'
+            )
+          : t(
+              '切换至实盘阶段后，请确保授权账户具备零提币权限且止损红线已核验。',
+              'Ensure authorized accounts use zero-withdrawal keys and loss guards are verified.'
+            ),
+        confirmLabel: isProd
+          ? t('确认切入全额实盘', 'Promote to Production Live')
+          : t('确认切入金丝雀实盘', 'Switch to Canary Live'),
         danger: true,
       });
       if (!ok) return;

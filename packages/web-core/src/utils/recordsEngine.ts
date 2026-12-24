@@ -28,10 +28,18 @@ export type StrategyRecordTabKey =
 
 export const RECORD_PAGE_SIZE = 20;
 
-/** 当前持仓包含对冲组合与未关联的交易所实仓。 */
+export type PositionReconciliationStatus =
+  | 'pending_sync'
+  | 'verified'
+  | 'drift'
+  | 'orphaned';
+
+/** 当前持仓包含对冲组合与未关联的交易所实仓；账本未完成首次同步时诚实标记为 `pending_sync`。 */
 export interface AttributedPositionRow extends Partial<HedgedPosition & DeskPublicPosition> {
   strategy_ids: string[];
-  status: 'hedged' | 'venue' | string;
+  status: 'hedged' | 'pending_sync' | 'venue' | 'paper_sim' | string;
+  reconciliation_status?: PositionReconciliationStatus;
+  groupCheck?: ['positive' | 'warning' | 'negative' | 'cyan', string];
   details?: [ReconciledLeg, ReconciledLeg];
 }
 
@@ -165,20 +173,36 @@ export function groupStrategyRecords(
   candidates.sort((a, b) => b.detected_at_ms - a.detected_at_ms);
 
   const wallets = buildWalletsFromBalances(snapshot.balances);
-  const { groups, unmatched } = reconcileLivePositions(
+  const rawSyncMs = snapshot.last_synced_at_ms ?? snapshot.updated_at_ms;
+  const ledgerSyncedAtMs =
+    typeof rawSyncMs === 'number' && Number.isFinite(rawSyncMs) && rawSyncMs > 0
+      ? rawSyncMs
+      : 0;
+  const { ledgerSynced, groups, unmatched } = reconcileLivePositions(
     snapshot.hedges,
     wallets,
-    { positions: snapshot.positions, last_synced_at_ms: snapshot.updated_at_ms ?? 1 },
+    { positions: snapshot.positions, last_synced_at_ms: ledgerSyncedAtMs },
     isEn
   );
 
   const positions: AttributedPositionRow[] = [
-    ...groups.map(({ position, legs }) => ({
-      ...position,
-      strategy_ids: position.opening_strategy_ids ?? [],
-      status: 'hedged' as const,
-      details: legs,
-    })),
+    ...groups.map(({ position, legs, groupCheck }) => {
+      const reconciliationStatus: PositionReconciliationStatus = !ledgerSynced
+        ? 'pending_sync'
+        : groupCheck[0] === 'negative'
+          ? 'orphaned'
+          : groupCheck[0] === 'warning'
+            ? 'drift'
+            : 'verified';
+      return {
+        ...position,
+        strategy_ids: position.opening_strategy_ids ?? [],
+        status: !ledgerSynced ? ('pending_sync' as const) : ('hedged' as const),
+        reconciliation_status: reconciliationStatus,
+        groupCheck,
+        details: legs,
+      };
+    }),
     ...unmatched.map((row) => ({
       ...row,
       strategy_ids: verified ? (row.strategy_ids ?? []) : ([] as string[]),
@@ -229,8 +253,10 @@ export function mergeLiveStateIntoRecordsSnapshot(
 ): StrategyRecordsPayload | null {
   if (!snapshot && !state) return null;
   if (!snapshot) {
+    const authoritativeSyncMs = state?.exchange_ledger?.last_synced_at_ms ?? 0;
     return {
-      updated_at_ms: state?.exchange_ledger?.last_synced_at_ms ?? state?.timestamp_ms,
+      last_synced_at_ms: authoritativeSyncMs,
+      updated_at_ms: authoritativeSyncMs,
       strategies: state?.live_strategies ?? [],
       positions: state?.exchange_ledger?.positions ?? [],
       hedges: state?.positions ?? [],
@@ -245,9 +271,9 @@ export function mergeLiveStateIntoRecordsSnapshot(
   const livePositions = state.exchange_ledger?.positions ?? [];
   const snapPositions = snapshot.positions ?? [];
   const liveSyncMs = state.exchange_ledger?.last_synced_at_ms ?? 0;
-  const snapUpdatedMs = snapshot.updated_at_ms ?? 0;
+  const snapSyncMs = snapshot.last_synced_at_ms ?? snapshot.updated_at_ms ?? 0;
   const shouldAdoptLivePositions =
-    livePositions.length > 0 && (snapPositions.length === 0 || liveSyncMs > snapUpdatedMs);
+    livePositions.length > 0 && (snapPositions.length === 0 || liveSyncMs > snapSyncMs);
 
   let nextPositions = snapshot.positions;
   if (shouldAdoptLivePositions) {
@@ -271,18 +297,21 @@ export function mergeLiveStateIntoRecordsSnapshot(
     (snapshot.strategies?.length ?? 0) === 0 && (state.live_strategies?.length ?? 0) > 0
       ? state.live_strategies
       : snapshot.strategies;
+  const mergedSyncMs = Math.max(snapSyncMs, liveSyncMs);
 
   if (
     nextPositions === snapshot.positions &&
     nextHedges === snapshot.hedges &&
-    nextStrategies === snapshot.strategies
+    nextStrategies === snapshot.strategies &&
+    mergedSyncMs === snapSyncMs
   ) {
     return snapshot;
   }
 
   return {
     ...snapshot,
-    updated_at_ms: Math.max(snapUpdatedMs, liveSyncMs),
+    last_synced_at_ms: mergedSyncMs,
+    updated_at_ms: mergedSyncMs,
     positions: nextPositions,
     hedges: nextHedges,
     strategies: nextStrategies,

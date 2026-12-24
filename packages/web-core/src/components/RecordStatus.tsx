@@ -2,6 +2,9 @@ import { useI18n } from '../i18n/I18nContext';
 
 const labels = new Map<string, [string, string, string]>([
   ['hedged', ['对冲组合', 'Hedge', 'tag-cyan']],
+  ['pending_sync', ['待同步', 'Pending sync', 'tag-cyan']],
+  ['drift', ['存在对账偏差', 'Qty drift', 'tag-warning']],
+  ['orphaned', ['单腿缺失告警', 'Orphaned leg', 'tag-negative']],
   ['venue', ['交易所实仓', 'Venue position', '']],
   ['paper_sim', ['模拟虚拟仓', 'Paper Sim', 'tag-warning']],
   ['filled', ['已成交', 'Filled', 'tag-positive']],

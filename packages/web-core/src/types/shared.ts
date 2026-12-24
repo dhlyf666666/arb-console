@@ -980,8 +980,14 @@ export interface DataLakeStatusView {
 export interface SharedTelemetryStateView {
   _partial?: boolean;
   _view?: string;
+  _heartbeat?: boolean;
+  /** 后端进程启动随机纪元 ID；变更时代表后端重启，前端必须立即重置旧水位并触发全量重水合。 */
+  boot_epoch_id?: string;
+  /** 后端同启动纪元内严格单调递增快照发布序号；同纪元内唯一用于判定乱序旧帧。 */
+  snapshot_seq?: number;
   timestamp_ms?: number;
   snapshot_at_ms?: number;
+  /** 服务端权威快照生成毫秒时间戳（同纪元无 snapshot_seq 时的主时间水位）。 */
   generated_at_ms?: number;
   stats?: EngineStatsSnapshot;
   risk?: RiskStatusView;
@@ -1017,6 +1023,8 @@ export interface SharedTelemetryStateView {
 
 export interface StrategyRecordsPayload {
   attribution?: 'execution' | 'bound';
+  /** 权威账本最近完成同步毫秒时间戳（<= 0 或缺失代表尚未完成首次同步）。 */
+  last_synced_at_ms?: number;
   updated_at_ms?: number;
   strategies?: InstanceLiveMonitorView[];
   positions?: DeskPublicPosition[];

@@ -9,7 +9,7 @@ import { ToastStack, type ToastMessage } from './components/ToastStack';
 import { TopToolbar } from './components/TopToolbar';
 // 回测表单随入口加载，长时间打开的标签页切换到回测时无需再请求旧版本的页面脚本。
 import BacktestPage from './pages/strategy/BacktestPage';
-import { useAdminTelemetryStore } from './store/telemetryStore';
+import { onAdminBootEpochReset, useAdminTelemetryStore } from './store/telemetryStore';
 import {
   ADMIN_API_ORIGIN_STORAGE_KEY,
   ADMIN_SESSION_STORAGE_KEY,
@@ -301,6 +301,14 @@ export function App(): React.ReactElement {
       pushToast(err instanceof Error ? err.message : String(err), true);
     }
   }, [apiConfig, applyFullSnapshot, isAuthenticated, pushToast]);
+
+  // 检测到后端进程重启（boot_epoch_id 变更）时立即拉取全量 /api/state 完成跨视图重水合
+  useEffect(() => {
+    if (!isAuthenticated) return undefined;
+    return onAdminBootEpochReset(() => {
+      void refreshState();
+    });
+  }, [isAuthenticated, refreshState]);
 
   useEffect(() => {
     if (!isAuthenticated) return;
@@ -599,6 +607,7 @@ export function App(): React.ReactElement {
             apiConfig={apiConfig}
             onToast={pushToast}
             onRefresh={refreshState}
+            onRequestConfirm={requestConfirm}
           />
         );
       case 'adm-global':
@@ -629,6 +638,7 @@ export function App(): React.ReactElement {
             apiConfig={apiConfig}
             onToast={pushToast}
             onRefresh={refreshState}
+            onRequestConfirm={requestConfirm}
             onResetCircuitBreaker={handleResetCircuitBreaker}
           />
         );
@@ -681,6 +691,7 @@ export function App(): React.ReactElement {
       case 'adm-system':
         return (
           <ConfigAuditPage
+            state={dashState}
             apiConfig={apiConfig}
             onToast={pushToast}
             onRefresh={refreshState}

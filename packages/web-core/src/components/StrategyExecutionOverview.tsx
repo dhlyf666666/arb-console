@@ -11,6 +11,7 @@ import {
   decimalToScaledBigInt,
   fmtDateTime,
   fmtNum,
+  fmtUsd,
   parseStrictFiniteNumber,
   scaledBigIntToDecimal,
 } from '../utils/format';
@@ -73,11 +74,12 @@ export function classifyExecutionKind(exec: ExecutionReport, isEn: boolean): Exe
 }
 
 /**
- * 使用 4 位定点 `BigInt` 精确累加两项美元金额，任一输入非法时返回 `null`。
+ * 使用 4 位定点 `BigInt` 精确累加两项已水合美元金额；任一输入尚未水合（`null` / `undefined`）或非法时闭合返回 `null`（渲染为 `'—'`）。
  */
-function addScaledUsd(a: unknown, b: unknown): string | null {
-  const sa = decimalToScaledBigInt(a ?? 0, USD_SCALE);
-  const sb = decimalToScaledBigInt(b ?? 0, USD_SCALE);
+function addHydratedScaledUsd(a: unknown, b: unknown): string | null {
+  if (a === undefined || a === null || b === undefined || b === null) return null;
+  const sa = decimalToScaledBigInt(a, USD_SCALE);
+  const sb = decimalToScaledBigInt(b, USD_SCALE);
   if (sa === null || sb === null) return null;
   return scaledBigIntToDecimal(sa + sb, USD_SCALE);
 }
@@ -110,32 +112,37 @@ export function StrategyExecutionOverview({
 }: StrategyExecutionOverviewProps): React.ReactElement {
   const { t } = useI18n();
 
-  const closedCount = item.closed_trades_count ?? 0;
+  const closedCount = item.closed_trades_count;
   const wins = item.winning_trades_count ?? 0;
   const losses = item.losing_trades_count ?? 0;
   const winRateNum = parseStrictFiniteNumber(item.win_rate_pct);
   const profitFactorNum = parseStrictFiniteNumber(item.profit_factor);
 
-  const closedPnl = item.closed_pnl_usd ?? 0;
-  const closedGrossPnl = item.closed_gross_pnl_usd ?? 0;
-  const realizedPnl = item.realized_pnl_usd ?? 0;
-  const cumulativeFees = item.cumulative_fees_usd ?? 0;
-  const feePnl = resolveFeePnlUsd(item) ?? 0;
+  const closedPnl = item.closed_pnl_usd;
+  const closedGrossPnl = item.closed_gross_pnl_usd;
+  const realizedPnl = item.realized_pnl_usd;
+  const cumulativeFees = item.cumulative_fees_usd;
+  const feePnl = resolveFeePnlUsd(item);
 
-  const openCount = item.open_positions_count ?? fallbackOpenCount ?? 0;
-  const openUpnl = item.unrealized_pnl_usd ?? fallbackOpenUpnl ?? 0;
-  const totalNetPnl = addScaledUsd(realizedPnl, openUpnl);
+  const openCount = item.open_positions_count ?? fallbackOpenCount;
+  const openUpnl =
+    item.unrealized_pnl_usd !== undefined && item.unrealized_pnl_usd !== null
+      ? item.unrealized_pnl_usd
+      : fallbackOpenUpnl;
+  const effectiveOpenUpnlForNet =
+    openUpnl !== undefined && openUpnl !== null ? openUpnl : openCount === 0 ? 0 : null;
+  const totalNetPnl = addHydratedScaledUsd(realizedPnl, effectiveOpenUpnlForNet);
 
-  const fills = item.filled_trades_count ?? item.trades_count ?? 0;
-  const rollbacks = item.rolled_back_trades_count ?? 0;
+  const fills = item.filled_trades_count ?? item.trades_count;
+  const rollbacks = item.rolled_back_trades_count;
   const rejected = item.rejected_trades_count ?? 0;
-  const scanned = item.candidates_scanned_count ?? item.shadow_signals_count ?? 0;
-  const qualified = item.qualified_triggers_count ?? item.shadow_signals_count ?? 0;
+  const scanned = item.candidates_scanned_count ?? item.shadow_signals_count;
+  const qualified = item.qualified_triggers_count ?? item.shadow_signals_count;
 
   const region = item.assigned_region || item.node_region || '';
   const rtts = item.venue_rtts_ms ?? [];
-  const maxLossNum = parseStrictFiniteNumber(item.max_loss_usd) ?? 0;
-  const trackedLossNum = parseStrictFiniteNumber(item.current_tracked_loss_usd) ?? 0;
+  const maxLossNum = parseStrictFiniteNumber(item.max_loss_usd);
+  const trackedLossNum = parseStrictFiniteNumber(item.current_tracked_loss_usd);
   const lastEdgeNum = parseStrictFiniteNumber(item.last_candidate_edge_bps);
   const bestEdgeNum = parseStrictFiniteNumber(item.best_candidate_edge_bps);
   const thresholdNum = parseStrictFiniteNumber(item.min_net_spread_bps);
@@ -149,10 +156,14 @@ export function StrategyExecutionOverview({
         <div className="kpi-card">
           <div className="kpi-label">{t('平仓胜率', 'Win Rate')}</div>
           <div className="kpi-value mono" data-sign={winRateTone}>
-            {closedCount > 0 && winRateNum !== null ? `${fmtNum(winRateNum, 1)}%` : '—'}
+            {closedCount !== undefined && closedCount > 0 && winRateNum !== null
+              ? `${fmtNum(winRateNum, 1)}%`
+              : '—'}
           </div>
           <div className="kpi-sub">
-            {closedCount > 0 ? (
+            {closedCount === undefined ? (
+              t('等待绩效指标同步', 'Waiting for metrics sync')
+            ) : closedCount > 0 ? (
               <>
                 {wins} {t('胜', 'W')} / {losses} {t('负', 'L')} · {t('已平仓', 'Closed')} {closedCount}
                 {profitFactorNum !== null ? ` · PF ${fmtNum(profitFactorNum, 2)}` : ''}
@@ -180,7 +191,7 @@ export function StrategyExecutionOverview({
             <PnlAmount value={feePnl} />
           </div>
           <div className="kpi-sub">
-            {t('累计手续费', 'Total Fees')} ${fmtNum(cumulativeFees, 4)}
+            {t('累计手续费', 'Total Fees')} {fmtUsd(cumulativeFees, 4)}
           </div>
         </div>
 
@@ -190,7 +201,7 @@ export function StrategyExecutionOverview({
             <PnlAmount value={openUpnl} />
           </div>
           <div className="kpi-sub">
-            {t('在途', 'Open')} {openCount} {t('笔', 'pos')} · {t('含浮盈总净值', 'Net Equity')}{' '}
+            {t('在途', 'Open')} {openCount ?? '—'} {t('笔', 'pos')} · {t('含浮盈总净值', 'Net Equity')}{' '}
             <PnlAmount value={totalNetPnl} />
           </div>
         </div>
@@ -198,10 +209,10 @@ export function StrategyExecutionOverview({
         <div className="kpi-card">
           <div className="kpi-label">{t('执行成交 / 回滚', 'Fills / Rollbacks')}</div>
           <div className="kpi-value mono">
-            {fills} / {rollbacks}
+            {fills ?? '—'} / {rollbacks ?? '—'}
           </div>
           <div className="kpi-sub">
-            {t('候选', 'Scanned')} {scanned} → {t('达标', 'Qualified')} {qualified}
+            {t('候选', 'Scanned')} {scanned ?? '—'} → {t('达标', 'Qualified')} {qualified ?? '—'}
             {rejected > 0 ? ` · ${t('风控拒单', 'Rejected')} ${rejected}` : ''}
           </div>
         </div>
@@ -260,10 +271,10 @@ export function StrategyExecutionOverview({
           <div>
             <div className="kpi-label">{t('资金配额与门禁诊断', 'Capital & Gate Diagnostics')}</div>
             <div className="strategy-diag-line mono">
-              {t('资金', 'Cap')} ${fmtNum(item.allocated_capital_usd ?? 0, 2)} · {t('单笔', 'Order')} $
-              {fmtNum(item.order_notional_usd ?? 0, 2)}
-              {maxLossNum > 0
-                ? ` · ${t('止损', 'Loss Guard')} $${fmtNum(trackedLossNum, 2)} / $${fmtNum(maxLossNum, 2)}`
+              {t('资金', 'Cap')} {fmtUsd(item.allocated_capital_usd, 2)} · {t('单笔', 'Order')}{' '}
+              {fmtUsd(item.order_notional_usd, 2)}
+              {maxLossNum !== null && maxLossNum > 0
+                ? ` · ${t('止损', 'Loss Guard')} ${fmtUsd(trackedLossNum ?? 0, 2)} / ${fmtUsd(maxLossNum, 2)}`
                 : ''}
             </div>
             <div className="kpi-sub">
@@ -273,7 +284,7 @@ export function StrategyExecutionOverview({
                 </span>
               ) : (
                 <span>
-                  {maxLossNum > 0
+                  {maxLossNum !== null && maxLossNum > 0
                     ? t('亏损保护正常监控中，无近期门禁阻断', 'Loss guard active, no recent gate blocks')
                     : t('未设单策略止损上限，无近期门禁阻断', 'No per-strategy loss cap, no recent gate blocks')}
                 </span>

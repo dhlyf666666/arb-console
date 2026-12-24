@@ -40,7 +40,7 @@ import OverviewPage from '../src/pages/overview/OverviewPage';
 import LiveMonitorPage from '../src/pages/overview/LiveMonitorPage';
 import StrategyDetailPage from '../src/pages/overview/StrategyDetailPage';
 import StrategyRecordsPage from '../src/pages/overview/StrategyRecordsPage';
-import WaterfallPage from '../src/pages/overview/WaterfallPage';
+import WaterfallPage, { computeWaterfallTotals } from '../src/pages/overview/WaterfallPage';
 import DerivativesRiskPage from '../src/pages/portfolio/DerivativesRiskPage';
 import ExchangeLedgerPage from '../src/pages/portfolio/ExchangeLedgerPage';
 import DecayPage from '../src/pages/signals/DecayPage';
@@ -101,6 +101,11 @@ describe('Observation Desk Strict Read-Only Physical Isolation', () => {
       '/api/admin',
       "searchParams.get('desk_api')",
       'latestRawFrame',
+      'badge-err',
+      'badge-warn',
+      'badge-ok',
+      'tag-green',
+      'tone-info',
     ]) {
       expect(combinedSource).not.toContain(forbidden);
     }
@@ -753,7 +758,7 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
       op: 'subscribe',
       view: 'desk-overview',
     });
-    expect(DESK_WS_FRAME_STALE_TIMEOUT_MS).toBe(6_000);
+    expect(DESK_WS_FRAME_STALE_TIMEOUT_MS).toBe(10_000);
 
     const store = useDeskTelemetryStore.getState();
     store.resetTelemetry();
@@ -1148,6 +1153,83 @@ describe('Observation Desk React 19 Read-Only UI & DeskPublicReadModel Fidelity'
     expect(container.textContent).toContain('尚未绑定样本外校准模型封条');
     expect(container.textContent).not.toContain('解决办法：');
     expect(container.textContent).toContain('请点击「仅停用策略」并删除旧实例');
+    unmount();
+  });
+
+  it('computes WaterfallPage totals with basis_convergence_usd via exact BigInt decimal arithmetic and deduplicates Desk StrategyDetail open count', () => {
+    const wfTotals = computeWaterfallTotals({
+      gross_spread_usd: '0.1000',
+      basis_convergence_usd: '0.2000',
+      funding_income_usd: '0.0500',
+      maker_rebates_usd: '0.0250',
+      taker_fees_usd: '0.0300',
+      slippage_cost_usd: '0.0150',
+      rollback_friction_usd: '0.0050',
+      borrow_interest_usd: '0.0025',
+    });
+    // 0.1 + 0.2 = 0.3（BigInt 精确十进制无 0.30000000000000004 浮点尾差，且包含 basis_convergence_usd）
+    expect(wfTotals.spreadAndBasisUsd).toBe('0.3');
+    expect(wfTotals.basisConvergenceUsd).toBe('0.2');
+    expect(wfTotals.fundingAndRebatesUsd).toBe('0.075');
+    expect(wfTotals.frictionCostsUsd).toBe('-0.0525');
+    expect(wfTotals.netRealizedUsd).toBe('0.3225');
+
+    // 1 组跨所双腿对冲组合 + 2 条关联底层永续实仓：详情页活跃持仓数必须去重为 1，绝不误显为 3！
+    const { container, unmount } = render(
+      <I18nProvider>
+        <StrategyDetailPage
+          instanceId="cross-perp-1"
+          state={{
+            positions: [
+              {
+                id: 'hedge-sol-1',
+                status: 'open',
+                symbol: 'SOL/USDT',
+                exchange: 'binance',
+                short_exchange: 'hyperliquid',
+                long_instrument: 'perp',
+                base_qty: '5',
+                opening_strategy_ids: ['cross-perp-1'],
+              },
+            ],
+            exchange_ledger: {
+              last_synced_at_ms: 1700000100000,
+              positions: [
+                {
+                  exchange: 'binance',
+                  symbol: 'SOL/USDT',
+                  instrument: 'perp',
+                  direction: 'LONG',
+                  quantity: '5',
+                  strategy_ids: ['cross-perp-1'],
+                },
+                {
+                  exchange: 'hyperliquid',
+                  symbol: 'SOL/USDT',
+                  instrument: 'perp',
+                  direction: 'SHORT',
+                  quantity: '5',
+                  strategy_ids: ['cross-perp-1'],
+                },
+              ],
+            },
+            live_strategies: [
+              {
+                instance_id: 'cross-perp-1',
+                name: '跨所永续费率套利',
+                archetype: 'cross_perp_funding_arb',
+                stage: 'production_live',
+                enabled: true,
+              },
+            ],
+          }}
+          onBack={vi.fn()}
+          onOpenGuide={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    expect(screen.getByRole('tab', { name: '当前持仓 (1)' })).toBeTruthy();
+    expect(container.textContent).toContain('在途 1 笔');
     unmount();
   });
 });

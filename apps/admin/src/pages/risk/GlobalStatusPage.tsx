@@ -28,34 +28,56 @@ export default function GlobalStatusPage({
   onResetCircuitBreaker: () => void;
 }): React.ReactElement {
   const { t } = useI18n();
-  const [busyMode, setBusyMode] = useState(false);
+  const [busy, setBusy] = useState(false);
   const rawMode = state?.stats?.execution_mode;
   const paused = Boolean(state?.stats?.engine_paused);
   const breakerActive = Boolean(state?.risk?.circuit_breaker_active);
 
+  /**
+   * 切换全局发单模式（`LIVE <-> PAPER`），强制二次确认与 `busy` 互斥锁防止连点并发覆写。
+   */
   const switchMode = async (next: 'paper' | 'live') => {
-    if (next === 'live') {
-      const ok = await onRequestConfirm({
-        title: t('确认切换至 LIVE 真实实盘发单模式', 'Confirm Switching to LIVE Trading Mode'),
-        subject: {
-          label: t('目标全局发单模式', 'Target Execution Mode'),
-          value: 'LIVE (Real Exchange Order Dispatch)',
-        },
-        message: t(
-          '切换至 LIVE 模式后，所有处于 Canary / Production Live 且已启用的策略实例将向绑定交易所发送真实委托。确定立即切换吗？',
-          'Enabled Canary and Production Live strategies will submit real exchange orders immediately. Proceed?'
-        ),
-        consequence: t(
-          '真实委托将占用交易所保证金并产生真实成交、手续费与敞口风险，请确认风控限额与零提币凭据已核验。',
-          'Live orders consume real exchange margin and incur real market exposure and fees.'
-        ),
-        confirmLabel: t('确认切换至实盘', 'Switch to LIVE Mode'),
-        danger: true,
-      });
-      if (!ok) return;
-    }
+    if (busy || next === rawMode) return;
+    const ok = await onRequestConfirm(
+      next === 'live'
+        ? {
+            title: t('确认切换至 LIVE 真实实盘发单模式', 'Confirm Switching to LIVE Trading Mode'),
+            subject: {
+              label: t('目标全局发单模式', 'Target Execution Mode'),
+              value: 'LIVE (Real Exchange Order Dispatch)',
+            },
+            message: t(
+              '切换至 LIVE 模式后，所有处于 Canary / Production Live 且已启用的策略实例将向绑定交易所发送真实委托。确定立即切换吗？',
+              'Enabled Canary and Production Live strategies will submit real exchange orders immediately. Proceed?'
+            ),
+            consequence: t(
+              '真实委托将占用交易所保证金并产生真实成交、手续费与敞口风险，请确认风控限额与零提币凭据已核验。',
+              'Live orders consume real exchange margin and incur real market exposure and fees.'
+            ),
+            confirmLabel: t('确认切换至实盘', 'Switch to LIVE Mode'),
+            danger: true,
+          }
+        : {
+            title: t('确认切换至 PAPER 影子仿真撮合模式', 'Confirm Switching to PAPER Simulation Mode'),
+            subject: {
+              label: t('目标全局发单模式', 'Target Execution Mode'),
+              value: 'PAPER (Simulated Shadow Matching)',
+            },
+            message: t(
+              '切换至 PAPER 模式后，引擎将停止向交易所下发真实新开仓委托，转为影子仿真撮合（既有交易所实盘持仓不会自动平仓）。确定切换吗？',
+              'Switching to PAPER mode stops real exchange order dispatch and switches to shadow simulation (existing live venue positions remain open). Proceed?'
+            ),
+            consequence: t(
+              '若有在途实盘双腿持仓，切换至仿真模式前请确认已完成对冲收敛或风控托管。',
+              'Ensure any open live positions are hedged or unwound before leaving LIVE mode.'
+            ),
+            confirmLabel: t('确认切换至仿真', 'Switch to PAPER Mode'),
+            danger: rawMode === 'live',
+          }
+    );
+    if (!ok) return;
 
-    setBusyMode(true);
+    setBusy(true);
     try {
       const bundle = await fetchAdminConfigBundle(apiConfig);
       const payload = buildUpdateExchangesPayload(bundle.config, {
@@ -75,15 +97,52 @@ export default function GlobalStatusPage({
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
     } finally {
-      setBusyMode(false);
+      setBusy(false);
     }
   };
 
+  /**
+   * 全局暂停或恢复套利调度发单（`POST /api/control/pause`），强制二次确认与 `busy` 互斥防连点锁。
+   */
   const togglePause = async () => {
+    if (busy) return;
+    const nextPaused = !paused;
+    const ok = await onRequestConfirm(
+      nextPaused
+        ? {
+            title: t('确认暂停全局套利调度发单', 'Confirm Pausing Global Engine Order Dispatch'),
+            subject: {
+              label: t('全局调度器动作', 'Scheduler Action'),
+              value: t('暂停全局新机会发单 (paused = true)', 'Pause New Order Dispatch (paused = true)'),
+            },
+            message: t(
+              '暂停后所有套利与量化策略将停止触发新开仓委托（不影响紧急强平与手动平仓）。确定暂停吗？',
+              'Pausing stops new opportunity order dispatch across strategies while keeping manual/risk close channels available. Proceed?'
+            ),
+            confirmLabel: t('确认暂停发单', 'Pause Global Engine'),
+            danger: rawMode === 'live',
+          }
+        : {
+            title: t('确认恢复全局套利调度与发单', 'Confirm Resuming Global Engine Order Dispatch'),
+            subject: {
+              label: t('全局调度器动作', 'Scheduler Action'),
+              value: t('恢复全局评估与发单 (paused = false)', 'Resume Order Dispatch (paused = false)'),
+            },
+            message: t(
+              '恢复后所有已启用的策略实例将按当前执行模式立即恢复实时信号评估与委托下发。确定恢复运行吗？',
+              'Resuming immediately re-enables live signal evaluation and order dispatch for enabled strategies. Proceed?'
+            ),
+            confirmLabel: t('确认恢复运行', 'Resume Global Engine'),
+            danger: rawMode === 'live',
+          }
+    );
+    if (!ok) return;
+
+    setBusy(true);
     try {
       await adminApiFetch(apiConfig, '/api/control/pause', {
         method: 'POST',
-        body: JSON.stringify({ paused: !paused }),
+        body: JSON.stringify({ paused: nextPaused }),
       });
       onToast(
         paused
@@ -93,6 +152,8 @@ export default function GlobalStatusPage({
       onRefresh();
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err), true);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -110,7 +171,7 @@ export default function GlobalStatusPage({
             <div className="segmented">
               <button
                 type="button"
-                disabled={busyMode}
+                disabled={busy}
                 className={`seg-btn ${rawMode === 'paper' ? 'is-active' : ''}`}
                 onClick={() => switchMode('paper')}
               >
@@ -118,7 +179,7 @@ export default function GlobalStatusPage({
               </button>
               <button
                 type="button"
-                disabled={busyMode}
+                disabled={busy}
                 className={`seg-btn ${rawMode === 'live' ? 'is-active' : ''}`}
                 onClick={() => switchMode('live')}
               >
@@ -141,6 +202,7 @@ export default function GlobalStatusPage({
           <div className="panel-body" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <button
               type="button"
+              disabled={busy}
               className={`btn ${paused ? 'btn-primary' : ''}`}
               onClick={togglePause}
             >

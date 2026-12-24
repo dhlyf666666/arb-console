@@ -20,7 +20,6 @@ import type {
   DepthTier,
   InstanceLifecycleStage,
   StrategyArchetype,
-  StrategyInstance,
 } from '../../types/domain';
 
 export interface PresetTemplateItem {
@@ -300,7 +299,8 @@ export default function WizardPage({
 
       if (canUseServerTemplate && templateId) {
         try {
-          const res = await adminApiFetch<{ instance?: StrategyInstance }>(
+          // 后端原生支持创建时传入权威 enabled 与 symbols，单次原子创建完成，严禁“先开后关”二次 PUT 竞态
+          await adminApiFetch(
             apiConfig,
             `/api/admin/presets/${encodeURIComponent(templateId)}/instantiate`,
             {
@@ -314,23 +314,6 @@ export default function WizardPage({
               }),
             }
           );
-          if (res?.instance) {
-            const missingCrossPair =
-              arch === 'auto_graph_triangular' && !(res.instance.symbols ?? []).includes('ETH/BTC');
-            if (res.instance.enabled !== autoEnable || missingCrossPair) {
-              await adminApiFetch(apiConfig, '/api/admin/instances?mode=edit', {
-                method: 'PUT',
-                body: JSON.stringify({
-                  ...res.instance,
-                  enabled: autoEnable,
-                  symbols: missingCrossPair ? symbols : res.instance.symbols,
-                  loss_protection_action:
-                    res.instance.loss_protection_action ?? 'stop_and_unwind',
-                  expected_version: res.instance.version ?? 1,
-                }),
-              });
-            }
-          }
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (msg.includes('404') || msg.toLowerCase().includes('not found')) {
@@ -460,9 +443,10 @@ export default function WizardPage({
                 <button
                   type="button"
                   className="btn btn-xs"
-                  disabled={!tpl.candidate}
+                  disabled={!tpl.candidate || busyArch === tpl.strategy_id}
                   onClick={async () => {
-                    if (!tpl.candidate) return;
+                    if (!tpl.candidate || busyArch === tpl.strategy_id) return;
+                    setBusyArch(tpl.strategy_id);
                     try {
                       await adminApiFetch(apiConfig, '/api/admin/kline-lab/trials/promote', {
                         method: 'POST',
@@ -473,10 +457,14 @@ export default function WizardPage({
                       onNavigateInstances();
                     } catch (err) {
                       onToast(err instanceof Error ? err.message : String(err), true);
+                    } finally {
+                      setBusyArch(null);
                     }
                   }}
                 >
-                  {t('+ 加入模拟试跑', 'Add Paper Trial')}
+                  {busyArch === tpl.strategy_id
+                    ? t('添加中...', 'Adding...')
+                    : t('+ 加入模拟试跑', 'Add Paper Trial')}
                 </button>
               </div>
             </article>
