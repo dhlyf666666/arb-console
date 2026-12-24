@@ -116,17 +116,11 @@ function CredentialNote({ account, action, needsReentry }: {
   const access = account && evaluateAccountAccessStatus(account, isEn);
   let message = '';
   let tone = 'muted';
-  if (account?.withdraw_permission_warning) {
-    message = t(
-      '密钥已开启提币权限，实盘下单已阻止。请关闭提币权限或更换密钥。',
-      'Withdrawals enabled. Live orders are blocked. Disable withdrawals or replace the key.'
-    );
-    tone = 'neg';
-  } else if (needsReentry) {
+  if (needsReentry) {
     message = t('无法读取已存密钥，请重新填写所需凭据。', 'Saved credentials cannot be read. Re-enter the required fields.');
     tone = 'warn-text';
   } else if (action === 'replace') {
-    message = t('仅开启交易权限，请关闭提币权限。', 'Enable trading only. Keep withdrawals disabled.');
+    message = t('请填写有效的交易所 API 密钥并保存核验。', 'Enter valid exchange API credentials and save to verify.');
   } else if (account?.last_verify_outcome === 'transport_unreachable' && !account.credential_access?.authenticated) {
     message = t('上次连接超时，请重新测试。', 'The last connection timed out. Test again.');
     tone = 'warn-text';
@@ -158,7 +152,7 @@ function FeeInput({ label, value, onChange }: FeeInputProps) {
   );
 }
 
-/** 在当前分段内给出最近一次校验结果，提币权限风险优先于成功提示。 */
+/** 在当前分段内给出最近一次校验结果。 */
 function AccountVerification({ report }: { report: CredentialVerifyReport }) {
   const { t } = useI18n();
   if (report.authenticated !== true) {
@@ -170,22 +164,9 @@ function AccountVerification({ report }: { report: CredentialVerifyReport }) {
       </div>
     );
   }
-  if (report.withdraw_enabled_warning === true) {
-    return (
-      <div id="account-withdraw-warning" className="alert-banner tone-neg" role="alert">
-        <strong>{t('已阻止实盘下单（Zero-Withdrawal-Key）', 'Zero-Withdrawal-Key Violation — Live Trading Blocked')}</strong>
-        <span>
-          {t(
-            '该密钥已开启提币权限。请立即在交易所关闭提币权限，或更换密钥。',
-            'This key allows withdrawals. Disable withdrawals on the exchange immediately or replace the key.'
-          )}
-        </span>
-      </div>
-    );
-  }
   return (
     <div id="account-verify-ok" className="alert-banner tone-pos" role="status">
-      <strong>{t('鉴权通过（无提币权限）', 'Verified (No Withdrawal Scope)')}</strong>
+      <strong>{t('鉴权通过', 'Verified')}</strong>
       <span>{[report.summary, report.balance_summary].filter(Boolean).join(' · ')}</span>
     </div>
   );

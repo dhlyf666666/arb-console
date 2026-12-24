@@ -190,7 +190,6 @@ export interface CredentialVerifyReport {
   authenticated: boolean;
   spot_ready: boolean;
   perp_ready: boolean;
-  withdraw_enabled_warning: boolean;
   latency_ms: number;
   balance_summary: string;
   balances: Record<string, string | number>;
@@ -214,7 +213,6 @@ export interface ExchangeAccount {
   credential_access: { authenticated: boolean; checked_at_ms: number } | null;
   last_verify_outcome?: CredentialVerifyOutcome | null;
   last_verify_error?: string | null;
-  withdraw_permission_warning: boolean;
   spot_enabled?: boolean;
   perp_enabled?: boolean;
   max_leverage?: number;

@@ -57,7 +57,7 @@ export function KlinePromoteLiveModal({
       acc.exchange === kp.venue &&
       acc.enabled &&
       acc.environment !== 'local_paper' &&
-      !acc.withdraw_permission_warning
+      acc.credential_access?.authenticated !== false
   );
 
   const [stage, setStage] = useState<InstanceLifecycleStage>('canary_live');
@@ -237,7 +237,7 @@ export function KlinePromoteLiveModal({
           <label style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
             <span>
               {t(
-                `绑定 ${kp.venue.toUpperCase()} 实盘账户（零提币权限）`,
+                `绑定 ${kp.venue.toUpperCase()} 实盘账户`,
                 `Bind ${kp.venue.toUpperCase()} Live Account`
               )}
             </span>

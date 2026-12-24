@@ -543,7 +543,6 @@ const testExchangeAccount = {
   has_api_key: true,
   api_key_masked: '****',
   credential_access: null,
-  withdraw_permission_warning: false,
   spot_enabled: true,
   perp_enabled: true,
   max_leverage: 5,
@@ -888,7 +887,15 @@ describe('交易所账户与密钥', () => {
     const accounts = [
       { ...testExchangeAccount, account_id: 'bn-2', label: '备用', credential_access: { ...checked, authenticated: false } },
       { ...testExchangeAccount, credential_access: checked },
-      { ...testExchangeAccount, account_id: 'bn-3', label: '受限', withdraw_permission_warning: true },
+      {
+        ...testExchangeAccount,
+        account_id: 'bn-3',
+        label: '受限',
+        credential_access: null,
+        has_api_key: true,
+        last_verify_outcome: 'transport_unreachable' as const,
+        last_verify_error: 'operation timed out',
+      },
     ];
     const { rerender } = render(
       <I18nProvider>
@@ -899,7 +906,7 @@ describe('交易所账户与密钥', () => {
     expect(verifiedRow?.textContent).toContain('****');
     expect(verifiedRow?.textContent).toContain(fmtDateTime(checked.checked_at_ms));
     expect(screen.getByText('访问异常').closest('tr')?.textContent).toContain('备用');
-    expect(screen.getByText('禁提币违规阻断').closest('tr')?.textContent).toContain('受限');
+    expect(screen.getByText('连接超时').closest('tr')?.textContent).toContain('受限');
     fireEvent.click(screen.getByRole('button', { name: '账户池占用' }));
     const row = screen.getByText('基差策略').closest('tr');
     expect(row?.textContent).toContain('BINANCE · bn-1');
@@ -1306,7 +1313,6 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             has_api_key: true,
             api_key_masked: '****',
             credential_access: null,
-            withdraw_permission_warning: false,
             spot_enabled: true,
             perp_enabled: true,
             max_leverage: 5,
@@ -1902,14 +1908,13 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     expect(onResolve).toHaveBeenCalledWith(false);
     uConfirm();
 
-    // 4. AccountModal credential verify failures & Zero-Withdrawal-Key block warning
+    // 4. AccountModal credential verify failures & success banner
     let credReport = {
       exchange: 'binance',
       environment: 'mainnet',
       authenticated: false,
       spot_ready: false,
       perp_ready: false,
-      withdraw_enabled_warning: false,
       latency_ms: 45,
       balance_summary: '',
       balances: {},
@@ -2062,14 +2067,11 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
     credReport = {
       ...credReport,
       authenticated: true,
-      withdraw_enabled_warning: true,
-      summary: 'Connected with withdraw scope',
+      summary: 'Binance 密钥验证通过',
     };
     fireEvent.click(screen.getByText('测试凭据与时钟偏移'));
     await waitFor(() => {
-      expect(accModalEl.querySelector('#account-withdraw-warning')?.textContent).toContain(
-        'Zero-Withdrawal-Key'
-      );
+      expect(accModalEl.querySelector('#account-verify-ok')?.textContent).toContain('鉴权通过');
       expect(toasts).toHaveLength(0);
     });
     uAcc();
@@ -2090,7 +2092,6 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             has_api_key: true,
             api_key_masked: 'LCc****gfR',
             credential_access: null,
-            withdraw_permission_warning: false,
             spot_enabled: true,
             perp_enabled: true,
             max_leverage: 5,
@@ -2138,7 +2139,6 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             has_api_key: false,
             api_key_masked: '',
             credential_access: null,
-            withdraw_permission_warning: false,
             spot_enabled: true,
             perp_enabled: true,
             max_leverage: 5,
@@ -2907,7 +2907,6 @@ describe('Authoritative Admin Route, Payload, Passkey & Session Isolation Contra
             exchange: 'binance',
             environment: 'mainnet',
             enabled: true,
-            withdraw_permission_warning: false,
           },
         ],
         instances: [

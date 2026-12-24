@@ -23,15 +23,11 @@ export interface AccountsPageProps {
 
 /** 对照最近一次凭据核验的结果与时间，危险权限提示始终可见。 */
 function AccessCell({ account }: { account: ExchangeAccount }) {
-  const { t, isEn } = useI18n();
+  const { isEn } = useI18n();
   const access = evaluateAccountAccessStatus(account, isEn);
   return (
     <td>
-      {account.withdraw_permission_warning ? (
-        <span className="tag tag-negative">{t('禁提币违规阻断', 'Withdraw Key Blocked')}</span>
-      ) : (
-        <span className={`tag tag-${access.tone}`}>{access.label}</span>
-      )}
+      <span className={`tag tag-${access.tone}`}>{access.label}</span>
       {account.credential_access?.checked_at_ms != null && (
         <div className="muted mono">{fmtDateTime(account.credential_access.checked_at_ms)}</div>
       )}
@@ -202,7 +198,6 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
       const res = await adminApiFetch<{
         ok: boolean;
         authenticated?: boolean;
-        withdraw_enabled_warning?: boolean;
         clock_offset_ms?: number;
         summary?: string;
         message?: string;
@@ -214,7 +209,7 @@ function useAccountActions({ apiConfig, onToast, onRefresh, onRequestConfirm }: 
         { method: 'POST', body: '{}' }
       );
       const driftMs = res.clock_offset_ms ?? res.report?.server_clock_offset_ms ?? 0;
-      const isAbnormal = res.authenticated === false || res.withdraw_enabled_warning === true;
+      const isAbnormal = res.authenticated === false;
       if (isAbnormal) {
         onToast(
           res.summary ||
