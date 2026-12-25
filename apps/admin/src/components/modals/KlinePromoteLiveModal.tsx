@@ -1,6 +1,6 @@
 /**
  * K 线信号策略晋升/配置为主 OMS 风控托管实盘实例（`canary_live` / `production_live`）独立弹窗组件：
- * 强制核验零提币账户资格、同币对活跃实盘账户排他性、金丝雀 $250 单笔安全硬顶与单策略止损红线。
+ * 支持多信号共享绑定同一永续实盘账户与币对（运行期动态持仓互斥抢占），自动对齐既有共享策略目标杠杆。
  */
 
 import React, { useEffect, useState } from 'react';
@@ -46,7 +46,6 @@ export function KlinePromoteLiveModal({
     ? allInstances.find((i) => i.instance_id === existingLiveId)
     : undefined;
   const canPromoteProd =
-    isSixGate &&
     existingLive?.stage === 'canary_live' &&
     (existingLive.trades_count ?? 0) >= 1 &&
     !existingLive.loss_guard_tripped;
@@ -98,33 +97,55 @@ export function KlinePromoteLiveModal({
 
   if (!sourceInstance || !kp) return null;
 
-  const conflictedAccounts = new Set<string>();
+  const sharedAccountLeverageMap = new Map<string, { leverage: string; count: number }>();
+  const spotBlockedAccounts = new Set<string>();
+  const SPOT_ONLY_ARCHETYPES = new Set([
+    'spatial_taker_taker',
+    'vip_volume_rebalance_assist',
+    'auto_graph_triangular',
+    'stablecoin_bridge_fx',
+  ]);
   for (const inst of allInstances) {
     if (inst.instance_id === existingLive?.instance_id) continue;
     const isActiveLive =
       inst.enabled && (inst.stage === 'canary_live' || inst.stage === 'production_live');
     if (!isActiveLive) continue;
-    if (inst.symbols.some((s) => s.toUpperCase() === symbol.toUpperCase())) {
-      for (const aid of inst.account_ids ?? []) {
-        conflictedAccounts.add(aid);
+    if (!inst.symbols.some((s) => s.toUpperCase() === symbol.toUpperCase())) continue;
+    const isSpotOnly = SPOT_ONLY_ARCHETYPES.has(String(inst.archetype));
+    const levStr = String(
+      inst.target_leverage && Number(inst.target_leverage) >= 1 ? inst.target_leverage : 1
+    );
+    for (const aid of inst.account_ids ?? []) {
+      if (isSpotOnly) {
+        spotBlockedAccounts.add(aid);
+      } else {
+        const prev = sharedAccountLeverageMap.get(aid);
+        if (prev) {
+          prev.count += 1;
+        } else {
+          sharedAccountLeverageMap.set(aid, { leverage: levStr, count: 1 });
+        }
       }
     }
   }
+  const activeSharedInfo = accountId ? sharedAccountLeverageMap.get(accountId) : undefined;
+  const activeSpotBlocked = Boolean(accountId && spotBlockedAccounts.has(accountId));
+  const effectiveLeverage = activeSharedInfo ? activeSharedInfo.leverage : leverage;
 
   const handleSubmit = async () => {
     const capNum = Number(capital);
     const ordNum = Number(orderNotional);
     const lossNum = Number(maxLoss);
-    const levNum = Number(leverage);
+    const levNum = Number(effectiveLeverage);
     if (!accountId) {
       onToast(t('请先选择可用的实盘交易所账户', 'Select an eligible live account'), true);
       return;
     }
-    if (conflictedAccounts.has(accountId)) {
+    if (activeSpotBlocked) {
       onToast(
         t(
-          `账户 ${accountId} 的 ${symbol} 已被其他活跃实盘策略占用，请选择其他账户或先停用冲突策略`,
-          `Account ${accountId} already has an active live strategy on ${symbol}`
+          `账户 ${accountId} 的 ${symbol} 已被纯现货实盘策略独占，请选择其他账户`,
+          `Account ${accountId} is exclusively reserved by a spot-only live strategy on ${symbol}`
         ),
         true
       );
@@ -227,8 +248,8 @@ export function KlinePromoteLiveModal({
                 {canPromoteProd
                   ? t('正式全额实盘 (ProductionLive)', 'Production Live')
                   : t(
-                      '正式全额实盘 (需 6 关全过且金丝雀已成交 ≥ 1 笔)',
-                      'Production Live (Requires 6/6 & Canary fill)'
+                      '正式全额实盘 (需金丝雀已成交 ≥ 1 笔且无止损熔断)',
+                      'Production Live (Requires Canary fill & no stop-loss trip)'
                     )}
               </option>
             </select>
@@ -241,22 +262,42 @@ export function KlinePromoteLiveModal({
                 `Bind ${kp.venue.toUpperCase()} Live Account`
               )}
             </span>
-            <select value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+            <select
+              value={accountId}
+              onChange={(e) => {
+                const nextAcc = e.target.value;
+                setAccountId(nextAcc);
+                const shared = sharedAccountLeverageMap.get(nextAcc);
+                if (shared) setLeverage(shared.leverage);
+              }}
+            >
               {eligibleAccounts.length === 0 ? (
                 <option value="">{t('暂无可用非模拟账户', 'No eligible live accounts')}</option>
               ) : (
                 eligibleAccounts.map((acc) => {
-                  const busySym = conflictedAccounts.has(acc.account_id);
+                  const shared = sharedAccountLeverageMap.get(acc.account_id);
+                  const spotBusy = spotBlockedAccounts.has(acc.account_id);
+                  const badge = spotBusy
+                    ? ' [现货已独占]'
+                    : shared
+                      ? ` [共享信号抢占 · 对齐 ${shared.leverage}x 杠杆]`
+                      : '';
                   return (
                     <option key={acc.account_id} value={acc.account_id}>
-                      {`${acc.label || acc.account_id} (${acc.account_id})${
-                        busySym ? ' [同币对已占用]' : ''
-                      }`}
+                      {`${acc.label || acc.account_id} (${acc.account_id})${badge}`}
                     </option>
                   );
                 })
               )}
             </select>
+            {activeSharedInfo ? (
+              <span className="muted" style={{ fontSize: 12 }}>
+                {t(
+                  `该账户同币对已有 ${activeSharedInfo.count} 套实盘策略监听，已自动对齐杠杆 (${activeSharedInfo.leverage}x)，空仓时先触发信号者优先占用开仓机会`,
+                  `${activeSharedInfo.count} active live strategies already share ${symbol} on this account; leverage aligned to ${activeSharedInfo.leverage}x with first-signal slot preemption.`
+                )}
+              </span>
+            ) : null}
           </label>
 
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
@@ -306,7 +347,8 @@ export function KlinePromoteLiveModal({
                 min={1}
                 max={3}
                 step={1}
-                value={leverage}
+                value={effectiveLeverage}
+                readOnly={Boolean(activeSharedInfo)}
                 onChange={(e) => setLeverage(e.target.value)}
               />
             </label>
@@ -330,7 +372,7 @@ export function KlinePromoteLiveModal({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={busy || !accountId || conflictedAccounts.has(accountId)}
+              disabled={busy || !accountId || activeSpotBlocked}
               onClick={() => void handleSubmit()}
             >
               {busy
