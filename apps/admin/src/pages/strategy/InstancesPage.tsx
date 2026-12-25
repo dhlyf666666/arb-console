@@ -12,6 +12,7 @@ import {
   fmtUsd,
   getArchetypeLabel,
   getStageLabel,
+  parseStrictFiniteNumber,
   resolveStrategyStatusPresentation,
   useI18n,
 } from '@arb/web-core';
@@ -28,6 +29,90 @@ import type {
   InstanceLifecycleStage,
   StrategyInstance,
 } from '../../types/domain';
+
+export type InstanceSortKey = 'default' | 'pnl' | 'capital';
+export type InstanceSortDir = 'desc' | 'asc';
+
+export interface InstanceSortState {
+  key: InstanceSortKey;
+  dir: InstanceSortDir;
+}
+
+/**
+ * 策略列表排序三态切换：未激活 -> 降序 -> 升序 -> 恢复默认顺序。
+ */
+export function nextInstanceSortState(
+  current: InstanceSortState,
+  targetKey: InstanceSortKey,
+): InstanceSortState {
+  if (targetKey === 'default') return { key: 'default', dir: 'desc' };
+  if (current.key !== targetKey) return { key: targetKey, dir: 'desc' };
+  if (current.dir === 'desc') return { key: targetKey, dir: 'asc' };
+  return { key: 'default', dir: 'desc' };
+}
+
+/**
+ * 提取策略列表盈亏列的单一事实源数值，确保页面展示与盈亏排序完全一致。
+ * K 线模拟试跑策略优先取模拟总盈亏，其余策略取累计已实现盈亏。
+ */
+export function resolveInstanceDisplayPnl(inst: StrategyInstance): number | null {
+  const kp = inst.kline_profile;
+  if (kp && kp.execution_mode === 'paper') {
+    const totalNet = parseStrictFiniteNumber(kp.total_net_pnl_usd);
+    if (totalNet !== null) return totalNet;
+    const equity = parseStrictFiniteNumber(kp.equity_usd);
+    const capital = parseStrictFiniteNumber(inst.allocated_capital_usd);
+    if (equity !== null && capital !== null) return equity - capital;
+    return null;
+  }
+  return parseStrictFiniteNumber(inst.realized_pnl_usd);
+}
+
+/** 比较可空有限数值；缺失值始终排在列表末尾。 */
+function compareNullableFiniteNumber(
+  a: number | null,
+  b: number | null,
+  dir: InstanceSortDir,
+): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return dir === 'desc' ? b - a : a - b;
+}
+
+/**
+ * 按选定维度稳定排序策略实例：
+ * - `pnl`：按列表展示盈亏排序
+ * - `capital`：优先按资金配额排序，配额相同时按单笔金额同向次级排序
+ */
+export function sortStrategyInstances(
+  list: StrategyInstance[],
+  sort: InstanceSortState,
+): StrategyInstance[] {
+  if (sort.key === 'default') return list;
+  const sorted = [...list];
+  sorted.sort((a, b) => {
+    if (sort.key === 'pnl') {
+      return compareNullableFiniteNumber(
+        resolveInstanceDisplayPnl(a),
+        resolveInstanceDisplayPnl(b),
+        sort.dir,
+      );
+    }
+    const capitalCmp = compareNullableFiniteNumber(
+      parseStrictFiniteNumber(a.allocated_capital_usd),
+      parseStrictFiniteNumber(b.allocated_capital_usd),
+      sort.dir,
+    );
+    if (capitalCmp !== 0) return capitalCmp;
+    return compareNullableFiniteNumber(
+      parseStrictFiniteNumber(a.order_notional_usd),
+      parseStrictFiniteNumber(b.order_notional_usd),
+      sort.dir,
+    );
+  });
+  return sorted;
+}
 
 export default function InstancesPage({
   state,
@@ -55,6 +140,7 @@ export default function InstancesPage({
 
   const [engineFilter, setEngineFilter] = useState<'all' | 'arb' | 'kline'>('all');
   const [modeFilter, setModeFilter] = useState<'all' | 'live' | 'paper'>('all');
+  const [sortState, setSortState] = useState<InstanceSortState>({ key: 'default', dir: 'desc' });
   const [query, setQuery] = useState('');
   const [syncingKline, setSyncingKline] = useState(false);
   const [deployingMatrix, setDeployingMatrix] = useState(false);
@@ -66,7 +152,7 @@ export default function InstancesPage({
 
   const filteredInstances = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return instances.filter((inst) => {
+    const matched = instances.filter((inst) => {
       const isKline = Boolean(inst.kline_profile);
       if (engineFilter === 'arb' && isKline) return false;
       if (engineFilter === 'kline' && !isKline) return false;
@@ -80,7 +166,17 @@ export default function InstancesPage({
       }
       return true;
     });
-  }, [engineFilter, instances, modeFilter, query]);
+    return sortStrategyInstances(matched, sortState);
+  }, [engineFilter, instances, modeFilter, query, sortState]);
+
+  const toggleSort = (key: InstanceSortKey) => {
+    setSortState((prev) => nextInstanceSortState(prev, key));
+  };
+
+  const renderSortArrow = (key: Exclude<InstanceSortKey, 'default'>) => {
+    if (sortState.key !== key) return '↕';
+    return sortState.dir === 'desc' ? '↓' : '↑';
+  };
 
   const syncKlineNow = async () => {
     setSyncingKline(true);
@@ -386,6 +482,33 @@ export default function InstancesPage({
             onChange={(e) => setQuery(e.target.value)}
             style={{ minWidth: 200 }}
           />
+          <div className="segmented" role="group" aria-label={t('策略排序', 'Sort Strategies')}>
+            <button
+              type="button"
+              className={`seg-btn ${sortState.key === 'default' ? 'is-active' : ''}`}
+              onClick={() => toggleSort('default')}
+            >
+              {t('默认排序', 'Default')}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${sortState.key === 'pnl' ? 'is-active' : ''}`}
+              aria-pressed={sortState.key === 'pnl'}
+              onClick={() => toggleSort('pnl')}
+            >
+              {t('盈亏', 'PnL')}
+              {sortState.key === 'pnl' ? ` ${sortState.dir === 'desc' ? '↓' : '↑'}` : ''}
+            </button>
+            <button
+              type="button"
+              className={`seg-btn ${sortState.key === 'capital' ? 'is-active' : ''}`}
+              aria-pressed={sortState.key === 'capital'}
+              onClick={() => toggleSort('capital')}
+            >
+              {t('资金', 'Capital')}
+              {sortState.key === 'capital' ? ` ${sortState.dir === 'desc' ? '↓' : '↑'}` : ''}
+            </button>
+          </div>
           <span className="muted" style={{ marginLeft: 'auto', fontSize: 'var(--text-caption-1)' }}>
             {t(`显示 ${filteredInstances.length} / ${instances.length} 组`, `${filteredInstances.length} / ${instances.length}`)}
           </span>
@@ -396,9 +519,48 @@ export default function InstancesPage({
             <thead>
               <tr>
                 <th>{t('策略名称 / 原型', 'Name / Archetype')}</th>
-                <th className="amount">{t('累计已实现盈亏', 'Realized PnL')}</th>
+                <th
+                  className="amount"
+                  aria-sort={
+                    sortState.key === 'pnl'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`th-sort-btn ${sortState.key === 'pnl' ? 'is-active' : ''}`}
+                    onClick={() => toggleSort('pnl')}
+                  >
+                    <span>{t('累计已实现盈亏', 'Realized PnL')}</span>
+                    <span className="th-sort-icon" aria-hidden="true">
+                      {renderSortArrow('pnl')}
+                    </span>
+                  </button>
+                </th>
                 <th>{t('当前阶段', 'Stage')}</th>
-                <th>{t('资金配额 / 单笔金额', 'Capital / Order Size')}</th>
+                <th
+                  aria-sort={
+                    sortState.key === 'capital'
+                      ? sortState.dir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                  }
+                >
+                  <button
+                    type="button"
+                    className={`th-sort-btn ${sortState.key === 'capital' ? 'is-active' : ''}`}
+                    onClick={() => toggleSort('capital')}
+                  >
+                    <span>{t('资金配额 / 单笔金额', 'Capital / Order Size')}</span>
+                    <span className="th-sort-icon" aria-hidden="true">
+                      {renderSortArrow('capital')}
+                    </span>
+                  </button>
+                </th>
                 <th>{t('运行状态 / 原因与处理', 'Status / Cause & Fix')}</th>
                 <th className="amount">{t('操作', 'Actions')}</th>
               </tr>
@@ -441,12 +603,7 @@ export default function InstancesPage({
                               {t('模拟总盈亏', 'Paper Total')}
                             </span>
                             <span className="mono">
-                              <PnlAmount
-                                value={
-                                  kp.total_net_pnl_usd ??
-                                  Number(kp.equity_usd) - Number(inst.allocated_capital_usd)
-                                }
-                              />
+                              <PnlAmount value={resolveInstanceDisplayPnl(inst)} />
                             </span>
                           </div>
                           <div className="muted" style={{ fontSize: 'var(--text-caption-2)' }}>

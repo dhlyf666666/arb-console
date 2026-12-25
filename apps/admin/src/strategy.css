@@ -19,6 +19,23 @@
 }
 
 /* 管理端策略操作列和编辑表单。 */
+.instance-list .th-sort-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.instance-list .th-sort-btn:hover { color: var(--label-1); }
+.instance-list .th-sort-btn.is-active { color: var(--accent-text); font-weight: 600; }
+.instance-list .th-sort-icon { opacity: 0.4; font-size: 11px; line-height: 1; }
+.instance-list .th-sort-btn.is-active .th-sort-icon { opacity: 1; }
+.instance-list th.amount .th-sort-btn { justify-content: flex-end; }
 .instance-list .row-actions { flex-wrap: nowrap; gap: 6px; }
 .instance-list .btn { padding-inline: 10px; }
 .instance-list td:first-child { min-width: 220px; overflow-wrap: anywhere; }
